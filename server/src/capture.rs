@@ -6,7 +6,8 @@
 //! the site; so are later updates to an approved one.
 //!
 //!   GET  /api/capture/ping     check the URL and key: { ok, name, role, app, crosshair } (also the program's
-//!                              heartbeat; app = the version of the capture program this server offers, or null;
+//!                              heartbeat, every 30 seconds; app = the version of the capture program this server
+//!                              offers, or null;
 //!                              crosshair = this server's practice crosshair, see crosshair.rs)
 //!   POST /api/capture/lineup   a saved lineup or an update to it:
 //!                              { name: "<id>~<n>", lineup: {...}, images: { "aim.jpg": "<base64>", ... } }
@@ -24,7 +25,7 @@ use std::{collections::HashMap, fs, sync::{LazyLock, Mutex}};
 
 /// What the site can change and the game sends too.
 const BOTH: [&str; 4] = ["throw", "click", "side", "type"];
-/// Those, as each lineup last got them from the game, so a later update from the game (F7, a rethrow, F8)
+/// Those, as each lineup last got them from the game, so a later update from the game (F7, F8)
 /// does not undo a change made on the site.
 static FROM_GAME: LazyLock<Mutex<HashMap<String, [Option<Value>; 4]>>> = LazyLock::new(Default::default);
 
@@ -120,6 +121,12 @@ fn import(user: &User, msg: &Value) -> Result<Value, Fail> {
     if contributor && existing.is_none() {
         room_for(user, pictures.iter().map(|(_, p)| p.len() as u64).sum())?;
     }
+    // A lineup is one throw. Up to v24 the program took later throws for new attempts at the same lineup.
+    let other_throw = existing.as_ref().is_some_and(|old| js::truthy(old.get("throwCmd")) && old.get("throwCmd") != from_game.get("throwCmd"));
+    if let Some(old) = existing.as_ref().filter(|_| other_throw && pictures.is_empty()) {
+        let status = old.get("status").and_then(Value::as_str).unwrap_or("published");
+        return Ok(json!({ "ok": true, "map": map, "id": id, "side": old.get("side"), "created": false, "status": status }));
+    }
     // Images first, lineup.json last, so the site never shows a lineup without its pictures.
     fs::create_dir_all(&dir)?;
     for (name, picture) in pictures {
@@ -127,11 +134,10 @@ fn import(user: &User, msg: &Value) -> Result<Value, Fail> {
         fs::write(&new, picture)?;
         fs::rename(new, dir.join(name))?;
     }
-    // Another throw than the one in the clip: the clip no longer fits. A new one follows, if there is one.
-    if existing.as_ref().is_some_and(|old| old.get("throwCmd") != from_game.get("throwCmd")) {
-        let _ = fs::remove_file(dir.join(clip::FILE));
-    }
-    let mut out = from_game.clone();
+    let mut out = match &existing {
+        Some(old) if other_throw => old.clone(), // only its new picture
+        _ => from_game.clone(),
+    };
     out.insert("author".into(), json!(user.name));
     out.insert("authorId".into(), json!(user.id));
     let mut last = lock(&FROM_GAME);
@@ -165,7 +171,9 @@ fn import(user: &User, msg: &Value) -> Result<Value, Fail> {
             out.insert("status".into(), json!("pending"));
         }
     }
-    last.insert(format!("{map}/{id}"), BOTH.map(|k| from_game.get(k).cloned()));
+    if !other_throw {
+        last.insert(format!("{map}/{id}"), BOTH.map(|k| from_game.get(k).cloned()));
+    }
     drop(last);
     let status = out.get("status").and_then(Value::as_str).unwrap_or("published").to_string();
     let what = if existing.is_some() { "updated" } else if status == "pending" { "suggested" } else { "new" };

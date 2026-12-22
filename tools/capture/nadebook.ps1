@@ -158,7 +158,7 @@ $inv = [Globalization.CultureInfo]::InvariantCulture
 
 $state = @{
   map = $null; side = $null; lastPos = $null
-  cur = $null          # lineup being recorded (or just saved, while F7/rethrows can still change it)
+  cur = $null          # lineup being recorded (or just saved, while F7 and F8 can still change it)
   style = 'regular'
   message = 'Type nade_capture_on in the CS2 console.'
   lastSaved = $null
@@ -1015,18 +1015,20 @@ function On-Line([string]$line) {
   if ($line -match ($rePlayer + 'sv_throw_(\w+) ([-+\w. ]+)$')) {
     $state.side = if ($Matches[2] -eq 'CT') { 'CT' } else { 'T' }
     $c = $state.cur; $thrown = $Matches
+    # One throw makes the lineup. Later ones are other grenades, until F5 or F6 starts a new one.
+    if ($c -and ($c.saved -or @($script:flying | Where-Object { $_.aimed -and [object]::ReferenceEquals($_.lineup, $c) -and ((Get-Date) - $_.at).TotalSeconds -lt 40 }).Count)) { $c = $null }
     $script:flying = @($script:flying | Where-Object { ((Get-Date) - $_.at).TotalSeconds -lt 40 }) + @{ lineup = $c; kind = $Matches[3]; at = Get-Date; aimed = [bool]($c -and $c.aim) }
     if ($c -and $c.aim) {
       $c.thrown = $true
       foreach ($x in $script:recs) { if ([object]::ReferenceEquals($x.lineup, $c) -and -not $x.stopAt) { $x.stopAt = (Get-Date).AddSeconds(1) } }
     }
-    if ($state.cur) { $state.cur.throwCmd = "sv_throw_$($thrown[3]) $($thrown[4].Trim())"; $state.cur.side = $state.side; Detect-Throw $state.cur }
+    if ($c) { $c.throwCmd = "sv_throw_$($thrown[3]) $($thrown[4].Trim())"; $c.side = $state.side; Detect-Throw $c }
     return
   }
   if ($line -match ($rePlayer + 'threw (\w+) \[(-?\d+) (-?\d+) (-?\d+)\]')) {
     $state.side = if ($Matches[2] -eq 'CT') { 'CT' } else { 'T' }
     # The lineup this grenade was thrown for: another one may have been started while it was in the air.
-    # A rethrow (F10) isn't logged as a throw: that is the current one, if it has been thrown.
+    # A rethrow (F10) isn't logged as a throw, and changes nothing.
     $kind = $Matches[3]; $spot = $Matches
     $f = $script:flying | Where-Object { $_.kind -eq $kind } | Select-Object -First 1
     if (-not $f -and $script:flying.Count) { $f = $script:flying[0] }
@@ -1041,6 +1043,7 @@ function On-Line([string]$line) {
       $c = $state.cur
       if ($c -and $c.aim -and -not $c.thrown) { return }
     }
+    if ($c -and $c.saved) { return }
     if ($c -and $c.from -and -not $c.aim) {
       # Thrown before F6: not saved. The F6 row turns amber until the aim is recorded.
       $c.missedAim = $true
@@ -1048,16 +1051,14 @@ function On-Line([string]$line) {
       return
     }
     if ($c -and $c.from) {
-      if ($f) { $c.airTime = $air }      # a rethrow (F10) is the same throw: its time stays
+      $c.airTime = $air
       $t = $nadeTypes[$kind]; if ($t) { $c.type = $t }
       $c.side = $state.side
       $c.to = [ordered]@{ x = [int]$spot[4]; y = [int]$spot[5]; z = [int]$spot[6] }
-      # When the lineup was recorded: this throw. Later updates (F7, F8) keep it; a new throw resets it.
+      # When the lineup was recorded: this throw. Later updates (F7, F8) keep it.
       $c.captured = (Get-Date).ToString('o')
-      $again = $c.saved
       Publish $c
-      if ($again) { Say 'Landing updated.' }
-      else { Say 'Saved.' }
+      Say 'Saved.'
     }
     return
   }
@@ -1353,7 +1354,8 @@ function Server-Tick {
     $script:delWant = $null
     return
   }
-  if (((Get-Date) - $script:srv.lastStatus).TotalSeconds -ge 5) {
+  # Often only while the server doesn't answer, to notice soon that it's back.
+  if (((Get-Date) - $script:srv.lastStatus).TotalSeconds -ge $(if ($script:srv.state -eq 'online') { 30 } else { 5 })) {
     $script:srv.lastStatus = Get-Date
     Start-Net 'ping' 'GET' '/api/capture/ping' 5
     return
@@ -1532,7 +1534,7 @@ function Delete-LastUpload {
 
 function Delete-Done($u, $r) {
   if ($r.code -eq 200 -or $r.code -eq 404) {
-    # Updates still waiting to upload (an F7 shot, a rethrow) would bring it back: drop them too.
+    # Updates still waiting to upload (an F7 shot, F8) would bring it back: drop them too.
     Get-ChildItem (Join-Path $root 'ready') -Directory -Filter "$($u.appId)~*" -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force
     foreach ($x in $script:recs) { if ($x.lineup.id -eq $u.appId) { Stop-Rec $x $true } }
     if ($state.cur -and $state.cur.id -eq $u.appId) { $state.cur = $null; $state.style = 'regular' }

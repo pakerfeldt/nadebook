@@ -116,7 +116,7 @@ const sendClip = async (id, body = MP4, k = key, map = 'de_mirage') => {
   return { status: r.status, body: await r.json() };
 };
 
-test('clips: stored for your own lineup, removed on the site, and gone when the throw changes', async () => {
+test('clips: stored for your own lineup, and removed on the site', async () => {
   const cmd = (n) => ({ throwCmd: `sv_throw_smokegrenade ${n} 2 3`, airTime: 4.82 });
   assert.equal((await sendClip('20')).status, 404, 'the lineup comes first');
   const { id } = (await send('20', cmd(1))).body;
@@ -134,15 +134,31 @@ test('clips: stored for your own lineup, removed on the site, and gone when the 
 
   await send('20', cmd(1), {});
   assert.ok((await lineup(id)).clip, 'an update for the same throw keeps it');
-  await send('20', cmd(2), {});
-  assert.equal((await lineup(id)).clip, undefined, 'another throw does not');
-
-  await sendClip('20');
   await call('PATCH', `/api/lineup/mirage/${id}`, { as: boss, body: { title: 'y' } });
   assert.ok((await lineup(id)).clip);
   await call('PATCH', `/api/lineup/mirage/${id}`, { as: boss, body: { removeClip: '1' } });
   l = await lineup(id);
   assert.deepEqual([l.clip, l.title], [undefined, 'y']);
+});
+
+test('a lineup is one throw: later ones change nothing', async () => {
+  const first = { throwCmd: 'sv_throw_smokegrenade 1 2 3', type: 'smoke', throw: 'jump', click: 'left', to: { x: 1, y: 2, z: 3 }, airTime: 4.8 };
+  const other = { throwCmd: 'sv_throw_molotov 7 8 9', type: 'molotov', throw: 'runjump', click: 'right', to: { x: 7, y: 8, z: 9 }, airTime: 1.2 };
+  const { id } = (await send('25', first)).body;
+  assert.equal((await sendClip('25')).status, 200);
+  const before = await lineup(id);
+  assert.equal((await send('25', other, {})).status, 200, 'accepted, so the program does not send it again');
+  assert.deepEqual(await lineup(id), before);
+
+  // F7 after other throws: the picture is added, the throw stays.
+  assert.equal((await send('25', other, { 'aim.jpg': PNG, 'result.jpg': PNG })).status, 200);
+  const l = await lineup(id);
+  assert.ok(l.images.result && l.clip);
+  for (const k of ['throwCmd', 'type', 'throw', 'click', 'to', 'airTime']) assert.deepEqual(l[k], before[k], k);
+
+  // The same throw can still get another style (F8).
+  await send('25', { ...first, throw: 'walkjump' }, {});
+  assert.equal((await lineup(id)).throw, 'walkjump');
 });
 
 test('clips: only short, silent H.264 videos', async () => {

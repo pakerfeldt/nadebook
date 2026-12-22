@@ -377,7 +377,7 @@ form.rename .small { margin-top: 6px; }
 }
 .guide-body { display: grid; gap: 10px; min-width: 0; }
 .guide-body h3 { margin-top: 6px; }
-.guide-body ol { margin: 0; padding-left: 20px; display: grid; gap: 4px; }
+.guide-body ol { margin: 0; list-style: lower-alpha; padding-left: 20px; display: grid; gap: 4px; }
 .guide-body pre { margin: 0; padding: 10px 12px; border-radius: 8px; background: var(--bg); border: 1px solid var(--line); }
 .guide-keys { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 8px 14px; align-items: baseline; }
 .guide-keys dd { margin: 0; }

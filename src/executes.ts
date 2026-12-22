@@ -3,7 +3,7 @@
 import { api, canReview } from './auth';
 import { aimBoxHtml, LARGE } from './clip';
 import { executes, lineups, loadLineups, MAX_PLAYERS, NADE_LABEL, type Execute, type Lineup, type MapInfo, type Side, type Step } from './data';
-import { CLICK_LABEL, href, matches, mouseIcon, nadeIcon, throwLabel, type Filter } from './shared';
+import { CLICK_LABEL, href, matches, mouseIcon, nadeIcon, throwLabel, typeKey, TYPE_FILTER_LABEL, TYPE_FILTERS, type Filter } from './shared';
 import { confirmModal, esc, showError } from './ui';
 
 export const execHref = (map: string, f: Filter, id: string, player?: number, lineup?: string) =>
@@ -20,6 +20,13 @@ export function usedIn(l: Lineup) {
   return n ? `. Used in ${count(n, 'execute')}.` : '';
 }
 
+/** How many of each grenade it takes. */
+function neededHtml(map: MapInfo, e: Execute) {
+  const types = e.steps.map((s) => lineupOf(map, s)).filter((l) => !!l).map((l) => typeKey(l.type));
+  return `<span class="needed">${TYPE_FILTERS.map((t) => [t, types.filter((x) => x === t).length] as const).filter(([, n]) => n)
+    .map(([t, n]) => `<span title="${n} ${TYPE_FILTER_LABEL[t]}">${nadeIcon(t)}${n}</span>`).join('')}</span>`;
+}
+
 /** The map's executes, under its lineups. */
 export function executesHtml(map: MapInfo, f: Filter) {
   const all = executes.filter((e) => e.map === map.id && (!f.side || e.side === f.side));
@@ -30,19 +37,21 @@ export function executesHtml(map: MapInfo, f: Filter) {
       <div class="executes-head"><h2>${all.length ? count(all.length, 'execute') : 'Executes'}</h2>${canMake ? `<a class="btn" href="${href(map.id, f, 'execute/new')}">New execute</a>` : ''}</div>
       <ul class="lineup-list">
         ${all.map((e) => `<li class="execute-row side-${esc(e.side).toLowerCase()}">
-          <a class="open" href="${esc(execHref(map.id, f, e.id))}"><i class="side-tag">${esc(e.side)}</i>${esc(e.title)}</a>
-          <span class="muted small">Player</span>
+          <a class="open" href="${esc(execHref(map.id, f, e.id))}"><i class="side-tag">${esc(e.side)}</i><span class="name">${esc(e.title)}</span>${neededHtml(map, e)}</a>
+          ${e.steps.length ? '<span class="muted small">Player</span>' : ''}
           ${playersOf(e.steps).map((p) => `<a class="as-player" href="${esc(largeHref(map.id, f, e.id, p))}" title="Player ${p}'s aim pictures" aria-label="Player ${p}'s aim pictures">${p}</a>`).join('')}
         </li>`).join('')}
       </ul>
     </section>`;
 }
 
+/** An aim picture with the spot to stand on in its corner. */
 function aimHtml(l: Lineup, label: string, how = '') {
   const caption = `<figcaption>${esc(label)}${how ? ` <small>${esc(how)}</small>` : ''}</figcaption>`;
   return aimBoxHtml({ ...l, clip: undefined }, l.images.aim
     ? `<figure class="shot aim"><img src="${esc(l.images.aim)}" alt="${esc(label)}" />${caption}</figure>`
-    : `<figure class="shot aim missing"><div>No aim picture</div>${caption}</figure>`);
+    : `<figure class="shot aim missing"><div>No aim picture</div>${caption}</figure>`,
+    l.images.position ? `<figure class="shot stand" title="Stand here"><img src="${esc(l.images.position)}" alt="Stand here" /></figure>` : '');
 }
 
 const largeHref = (map: string, f: Filter, id: string, player: number) => `${execHref(map, f, id, player)}/large`;

@@ -9,8 +9,8 @@ const PAUSE = icon('M6 4h4v16H6zM14 4h4v16h-4z');
 export const LARGE = icon('M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5');
 
 /** The aim picture with its middle enlarged, as in the clip, and a Play button if there is a clip. */
-export const aimBoxHtml = (l: Lineup, picture: string) =>
-  `<div class="aim-box">${picture}${l.images.aim ? `<div class="aim-zoom" style="background-image: url('${esc(l.images.aim)}')"></div>` : ''}${l.clip ? `<button type="button" class="play-clip" data-clip="${esc(l.clip)}">${PLAY}Play</button>` : ''}</div>`;
+export const aimBoxHtml = (l: Lineup, picture: string, more = '') =>
+  `<div class="aim-box">${picture}${l.images.aim ? `<div class="aim-zoom" style="background-image: url('${esc(l.images.aim)}')"></div>` : ''}${l.clip ? `<button type="button" class="play-clip" data-clip="${esc(l.clip)}">${PLAY}Play</button>` : ''}${more}</div>`;
 
 // Fetched whole first, so repeating, enlarging and playing it again never load it again. Only the last one is kept.
 let last: { src: string; url: Promise<string> } | null = null;

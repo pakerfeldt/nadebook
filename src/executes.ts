@@ -29,10 +29,11 @@ export function executesHtml(map: MapInfo, f: Filter) {
     <section class="executes">
       <div class="executes-head"><h2>${all.length ? count(all.length, 'execute') : 'Executes'}</h2>${canMake ? `<a class="btn" href="${href(map.id, f, 'execute/new')}">New execute</a>` : ''}</div>
       <ul class="lineup-list">
-        ${all.map((e) => `<li><a href="${esc(execHref(map.id, f, e.id))}" class="side-${esc(e.side).toLowerCase()}">
-          <span><i class="side-tag">${esc(e.side)}</i>${esc(e.title)}</span>
-          <span class="muted small">${count(e.steps.length, 'nade')}, ${count(playersOf(e.steps).length, 'player')}</span>
-        </a></li>`).join('')}
+        ${all.map((e) => `<li class="execute-row side-${esc(e.side).toLowerCase()}">
+          <a class="open" href="${esc(execHref(map.id, f, e.id))}"><i class="side-tag">${esc(e.side)}</i>${esc(e.title)}</a>
+          <span class="muted small">Player</span>
+          ${playersOf(e.steps).map((p) => `<a class="as-player" href="${esc(largeHref(map.id, f, e.id, p))}" title="Player ${p}'s aim pictures" aria-label="Player ${p}'s aim pictures">${p}</a>`).join('')}
+        </li>`).join('')}
       </ul>
     </section>`;
 }
@@ -46,8 +47,8 @@ function aimHtml(l: Lineup, label: string, how = '') {
 
 const largeHref = (map: string, f: Filter, id: string, player: number) => `${execHref(map, f, id, player)}/large`;
 
-/** One player's aim pictures instead of the map, as large as they fit together. */
-export function largeHtml(map: MapInfo, f: Filter, e: Execute, player: number) {
+/** One player's aim pictures instead of the map, as large as they fit together. back: where the cross goes. */
+export function largeHtml(map: MapInfo, f: Filter, e: Execute, player: number, back = execHref(map.id, f, e.id, player)) {
   const mine = e.steps.filter((s) => s.player === player).map((s) => ({ s, l: lineupOf(map, s) })).filter((r): r is { s: Step; l: Lineup } => !!r.l);
   // How many rows they take in 1, 2, 3 and 4 columns: the CSS picks what gives the largest pictures.
   const rows = [1, 2, 3, 4].map((c) => `--r${c}: ${Math.max(1, Math.ceil(mine.length / c))}`).join('; ');
@@ -56,7 +57,7 @@ export function largeHtml(map: MapInfo, f: Filter, e: Execute, player: number) {
       <div class="detail-head">
         <h2><i class="side-tag">${esc(e.side)}</i>${esc(e.title)}</h2>
         <nav class="players">${playersOf(e.steps).map((p) => `<a class="${p === player ? 'on' : ''}" href="${esc(largeHref(map.id, f, e.id, p))}">Player ${p}</a>`).join('')}</nav>
-        <a class="close" href="${esc(execHref(map.id, f, e.id, player))}" title="Back to the map" aria-label="Back to the map">×</a>
+        <a class="close" href="${esc(back)}" title="Back to the map" aria-label="Back to the map">×</a>
       </div>
       <div class="large-aims" style="${rows}"><div>
         ${mine.length ? mine.map(({ s, l }) => aimHtml(l, `${s.at}. ${l.title}`, [throwLabel(l), l.click && CLICK_LABEL[l.click]].filter(Boolean).join(', '))).join('') : '<p class="muted">Nothing to throw.</p>'}

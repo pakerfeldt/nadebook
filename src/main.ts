@@ -88,9 +88,12 @@ function renderHome() {
 const onLower = (map: MapInfo, l?: Lineup) => !!l && isLower(map, l.to ?? l.from);
 /** The execute whose level is shown: opening another one picks its level, after that it's up to the visitor. */
 let levelFor: string | undefined;
+/** The list that was open last, when nothing was opened from it since: the large view goes back to it. */
+let fromList: { map: string; hash: string } | undefined;
 
 function renderMap(route: MapRoute) {
   const { map, filter: f, lineup: selected, execute, player, large, editor } = route;
+  if (!large) fromList = execute || selected || editor ? undefined : { map: map.id, hash: location.hash };
   // The nades to number on the map: those of the execute that is open or being made.
   const steps = editor ? editorSteps(map, execute) : execute && !selected ? execute.steps : [];
   const mine = new Set(steps.filter((s) => editor || !player || s.player === player).map((s) => s.lineup));
@@ -152,7 +155,7 @@ function renderMap(route: MapRoute) {
       <aside class="panel">${
         editor ? editorHtml(map, f, execute)
         : selected ? detailHtml(map, selected, execute && execHref(map.id, f, execute.id, player), execute)
-        : large ? largeHtml(map, f, execute!, player!)
+        : large ? largeHtml(map, f, execute!, player!, fromList?.map === map.id ? fromList.hash : undefined)
         : execute ? executeHtml(map, f, execute, player, (l) => !here(l))
         : listHtml(map, f, shown, visible) + executesHtml(map, f)
       }</aside>
@@ -581,8 +584,9 @@ addEventListener('keydown', (e) => {
   if (lb && !lb.hidden) return void (lb.hidden = true);
   if (editingId) { editingId = null; return render(); }
   const route = parseRoute();
+  if (route.view === 'map' && route.large) return app.querySelector<HTMLElement>('.large-view .close')?.click();
   if (route.view === 'map' && route.editor) return cancelEditor(route.map, route.filter, route.execute);
-  if (route.view === 'map') location.hash = (route.lineup || route.large) && route.execute ? execHref(route.map.id, route.filter, route.execute.id, route.player) : route.lineup || route.execute ? href(route.map.id, route.filter) : '#/';
+  if (route.view === 'map') location.hash = route.lineup && route.execute ? execHref(route.map.id, route.filter, route.execute.id, route.player) : route.lineup || route.execute ? href(route.map.id, route.filter) : '#/';
   else if (route.view !== 'home' && route.view !== 'signup') location.hash = lastPage;
 });
 // Picks up lineups added, changed or deleted on the server, in place: no page reload. Waits while

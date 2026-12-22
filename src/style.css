@@ -532,3 +532,10 @@ kbd {
 .large-aims .aim-box { flex: none; width: calc(var(--w) - 1px); }
 .large-aims figcaption { max-width: calc(100% - 16px); font-size: 15px; text-transform: none; letter-spacing: 0; }
 .large-aims figcaption small { margin-left: 6px; font-size: 13px; font-weight: 500; opacity: 0.8; }
+/* An execute in the list: opens it, or goes straight to one player's aim pictures. */
+.execute-row { display: flex; align-items: center; gap: 6px; padding-right: 8px; border-radius: 8px; background: var(--bg-3); border: 1px solid transparent; }
+.execute-row:hover { border-color: #4a5260; }
+.lineup-list .execute-row a { border: 0; }
+.lineup-list .execute-row .open { flex: 1; min-width: 0; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: none; }
+.lineup-list .execute-row .as-player { flex: none; display: grid; place-items: center; justify-content: center; width: 30px; height: 28px; padding: 0; border-radius: 7px; background: var(--bg); font-size: 13px; font-weight: 700; }
+.lineup-list .execute-row .as-player:hover { background: var(--accent); color: var(--bg); }

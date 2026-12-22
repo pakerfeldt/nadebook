@@ -5,6 +5,7 @@ mod cli;
 mod clip;
 mod config;
 mod crosshair;
+mod executes;
 mod http;
 mod js;
 mod lineups;
@@ -81,8 +82,8 @@ fn site_file(req: &Req) -> Option<Res> {
 type Handler = fn(&Req) -> Result<Option<Res>, Fail>;
 
 fn answer(req: &Req) -> Res {
-    let handlers: [(&str, Handler); 5] =
-        [("users", users::handle), ("capture", capture::handle), ("app", program::handle), ("settings", crosshair::handle), ("lineups", lineups::handle)];
+    let handlers: [(&str, Handler); 6] =
+        [("users", users::handle), ("capture", capture::handle), ("app", program::handle), ("settings", crosshair::handle), ("lineups", lineups::handle), ("executes", executes::handle)];
     for (part, handle) in handlers {
         match handle(req) {
             Ok(None) => {}

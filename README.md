@@ -12,6 +12,7 @@ A lineup book for Counter-Strike 2 that you host yourself. Record grenades in th
 - **Recorded while you play:** press a key for the spot, a key for the aim, and throw. The rest is filled in for you: where it lands, throw style, mouse button and how long a smoke takes to bloom.
 - **See the throw:** a short video from lining up to letting go, with the crosshair enlarged in the corner.
 - **On the map:** every lineup on the radar, filtered by side and grenade.
+- **Executes:** put lineups together in order, with who throws what. Each player sees where to aim at a glance.
 - **Made for sharing:** invite others, and review what they suggest before it's published.
 
 ![The video of a throw, with the crosshair enlarged](docs/clip.webp)
@@ -94,7 +95,7 @@ Everything is stored in `/data`. Back up that folder. A lineup with a video take
 | Role | Can do |
 |---|---|
 | Admin | Everything, including users and settings. |
-| Publisher | Publishes lineups directly, reviews suggestions, and can delete any lineup. |
+| Publisher | Publishes lineups directly, reviews suggestions, makes executes, and can delete any lineup. |
 | Contributor | Suggests lineups. An admin or publisher approves them. |
 
 Forgotten password? An admin makes a new link on the **Users** page, or with `docker exec nadebook nadebook user link <name>`.

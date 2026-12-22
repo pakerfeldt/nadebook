@@ -23,6 +23,7 @@ pub struct Paths {
     pub data: PathBuf,
     pub lineups: PathBuf,
     pub trash: PathBuf,
+    pub executes: PathBuf,
     pub users: PathBuf,
     pub server_conf: PathBuf,
     pub site: PathBuf,
@@ -37,13 +38,14 @@ pub fn var(name: &str) -> Option<String> {
 pub static PATHS: LazyLock<Paths> = LazyLock::new(|| {
     let root = env::current_dir().expect("the current folder");
     let data = var("NADEBOOK_DATA").map(|d| root.join(d));
-    let (d, lineups, trash) = match &data {
-        Some(d) => (d.clone(), d.join("lineups"), d.join("trash")),
-        None => (root.join("data"), root.join("content/lineups"), root.join("content/.trash")),
+    let (d, lineups, trash, executes) = match &data {
+        Some(d) => (d.clone(), d.join("lineups"), d.join("trash"), d.join("executes")),
+        None => (root.join("data"), root.join("content/lineups"), root.join("content/.trash"), root.join("content/executes")),
     };
     Paths {
         lineups,
         trash,
+        executes,
         users: d.join("users.json"),
         server_conf: d.join("server.json"),
         data: d,

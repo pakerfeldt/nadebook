@@ -87,12 +87,19 @@ export interface Lineup extends LineupFile {
   clip?: string;
 }
 
+/** One nade of an execute. Nades with the same `at` are thrown at the same time. */
+export interface Step { lineup: string; player: number; at: number }
+/** Lineups thrown together, in order. The server leaves out steps whose lineup is gone. */
+export interface Execute { id: string; map: string; title: string; side: Side; steps: Step[] }
+export const MAX_PLAYERS = 5;
+
 export const maps = mapsJson as unknown as MapInfo[];
 export const mapById = (id: string) => maps.find((m) => m.id === id);
 
 // Lineups come from the server at runtime (GET /api/lineups), so new ones show up without a
 // rebuild. `lineups` is replaced in place; importers always see the current list.
 export let lineups: Lineup[] = [];
+export let executes: Execute[] = [];
 let rev: number | null = null;
 
 type ServerLineup = LineupFile & { id: string; map: string; images?: Lineup['images'] };
@@ -111,14 +118,16 @@ export async function loadLineups(): Promise<void> {
     const b = await res.json().catch(() => ({}));
     serverName = b.name ?? null;
     lineups = [];
+    executes = [];
     signInRequired = true;
     return;
   }
   signInRequired = false;
   if (!res.ok) throw new Error(`loading lineups failed: ${res.status}`);
-  const body: { rev: number; name: string | null; lineups: ServerLineup[] } = await res.json();
+  const body: { rev: number; name: string | null; lineups: ServerLineup[]; executes: Execute[] } = await res.json();
   rev = body.rev;
   serverName = body.name;
+  executes = body.executes;
   lineups = body.lineups.map((l) => ({ ...l, type: l.type ?? 'smoke', images: l.images ?? {} }));
 }
 

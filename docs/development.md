@@ -30,6 +30,7 @@ Without Docker, data goes in `content/` and `data/`, unless `NADEBOOK_DATA` is s
 | `tools/build-app.mjs` | Packs the app into the zip that people download. |
 | `public/maps/`, `src/maps.json` | Radars, covers and coordinates, made from CS2's files by `tools/import_maps.py`. |
 | `content/lineups/<map>/<id>/` | One lineup: `lineup.json` and its pictures and video (`/data/lineups` in Docker). |
+| `content/executes/<map>/<id>.json` | One execute: its lineups in order, and who throws them (`/data/executes` in Docker). |
 
 ## Lineups
 
@@ -51,7 +52,7 @@ Users can change their name once in 30 days (freely on their first day, and admi
 
 Without signing in, visitors of a public server don't see who made a lineup. A new user who gets the name of a removed one doesn't get their lineups.
 
-Admins can change every lineup, publishers their own and waiting suggestions, and contributors their own until it is approved. Admins and publishers can delete every lineup.
+Admins can change every lineup, publishers their own and waiting suggestions, and contributors their own until it is approved. Admins and publishers can delete every lineup, and make, change and delete executes.
 
 When a contributor changes an approved lineup from the game, it goes back to review. Approving only works for the version the reviewer saw. A contributor can have 100 suggestions waiting, and 1 GB.
 

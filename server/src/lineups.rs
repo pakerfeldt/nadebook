@@ -1,7 +1,8 @@
 //! Lineups API: the site loads lineups from here at runtime (nothing is baked into the page), and checks a
 //! revision number to pick up new, changed or deleted lineups without reloading.
 //!
-//!   GET    /api/lineups               { rev, name, access, lineups: [...] }  every lineup, with image URLs
+//!   GET    /api/lineups               { rev, name, access, lineups: [...], executes: [...] }  every lineup, with
+//!                                     image URLs, and the executes made of them (executes.rs)
 //!   GET    /api/lineups/rev           { rev, name, access }                  cheap check for changes
 //! On a protected server (NADEBOOK_ACCESS) these and the images need a signed-in user: otherwise 401 with
 //! { error, name, access }, so the site can still show its title on the sign-in page. name is this server's own
@@ -17,7 +18,7 @@
 //! Suggestions (status "pending") are only listed for their author and for reviewers. Who may edit or delete
 //! what: can_change and can_delete in users.rs. Signed in with the site's session cookie.
 use crate::{
-    clip, config::{self, PATHS}, crosshair, http::{Content, Req, Res}, js::{self, Fail, lock, refuse},
+    clip, config::{self, PATHS}, crosshair, executes, http::{Content, Req, Res}, js::{self, Fail, lock, refuse},
     users::{self, User, can_change, can_delete, can_review, can_see, sha256, wrote}, validate::{CLICKS, NADE_TYPES, SIDES, THROW_KINDS, one_of},
 };
 use serde_json::{Map, Value, json};
@@ -156,7 +157,7 @@ fn image(file: &str) -> Option<(&str, &'static str)> {
 }
 
 /// The names in a folder, sorted; none when it can't be read.
-fn list(dir: &Path) -> Vec<String> {
+pub fn list(dir: &Path) -> Vec<String> {
     let mut names: Vec<_> = fs::read_dir(dir).into_iter().flatten().flatten().filter_map(|e| e.file_name().into_string().ok()).collect();
     names.sort();
     names
@@ -266,7 +267,9 @@ pub fn handle(req: &Req) -> Result<Option<Res>, Fail> {
         }
         let mut out = json!({ "rev": REV.load(Ordering::Relaxed), "name": server_name(), "access": config::access() });
         if p == "/api/lineups" {
-            out["lineups"] = Value::Array(all(user.as_ref())?);
+            let lineups = all(user.as_ref())?;
+            out["executes"] = Value::Array(executes::all(&lineups));
+            out["lineups"] = Value::Array(lineups);
         }
         return Ok(Some(Res::json(200, out)));
     }

@@ -1,23 +1,16 @@
 import { aimBoxHtml, clipIsOpen } from './clip';
 import './style.css';
 import { api, canChange, canDelete, canReview, loadMe, me } from './auth';
-import { isLower, lineups, loadLineups, mapById, maps, NADE_LABEL, refreshLineups, signInRequired, siteTitle, THROW_KINDS, toRadar, type Lineup, type MapInfo, type NadeType, type Side } from './data';
+import { executes, isLower, lineups, loadLineups, mapById, maps, NADE_LABEL, refreshLineups, signInRequired, siteTitle, THROW_KINDS, toRadar, type Execute, type Lineup, type MapInfo, type NadeType, type Side } from './data';
 import { renderGuide, updateGuideBanner } from './guide';
 import { renderAccount, renderReview, renderSignin, renderSignup, renderUsers, renderWelcome } from './pages';
 import { renderAbout } from './about';
+import { bindEditor, bindExecute, cancelEditor, editorHtml, editorSteps, execHref, executeHtml, executesHtml, usedIn } from './executes';
 import { renderSettings } from './settings';
+import { CLICK_LABEL, href, matches, mouseIcon, nadeIcon, throwLabel, typeKey, TYPE_FILTER_LABEL, TYPE_FILTERS, type Filter, type TypeFilter } from './shared';
 import { accountHtml, bindCopy, brandHtml, confirmModal, esc, showError } from './ui';
 
 const app = document.getElementById('app')!;
-
-const throwLabel = (l: Lineup) => (l.throw ? THROW_KINDS[l.throw] ?? l.throw : undefined);
-const CLICK_LABEL: Record<string, string> = { left: 'Left click', right: 'Right click', both: 'Left + right click' };
-/** A mouse with the button(s) to press filled in. */
-const mouseIcon = (click?: string) => {
-  if (!click || !CLICK_LABEL[click]) return '';
-  const on = (b: string) => (click === b || click === 'both' ? 'class="on"' : '');
-  return `<svg class="mouse-icon" viewBox="0 0 20 26" role="img" aria-label="${CLICK_LABEL[click]}"><title>${CLICK_LABEL[click]}</title><path ${on('left')} d="M9.3 1.5A7.5 7.5 0 0 0 2 9v2h7.3z" /><path ${on('right')} d="M10.7 1.5A7.5 7.5 0 0 1 18 9v2h-7.3z" /><path d="M2 12.5h16V17a8 8 0 0 1-16 0z" /></svg>`;
-};
 
 let lowerLevel = false;
 /** The lineup being edited (only one at a time), or null. */
@@ -26,17 +19,8 @@ let editingId: string | null = null;
 
 // ---------- routing ----------
 type Page = 'signin' | 'signup' | 'welcome' | 'account' | 'users' | 'review' | 'guide' | 'settings' | 'about';
-/** Grenade-type filters. Molotov covers incendiaries too: the same lineup, thrown by the other side. */
-type TypeFilter = 'smoke' | 'flash' | 'he' | 'molotov' | 'decoy';
-const TYPE_FILTERS: TypeFilter[] = ['smoke', 'flash', 'he', 'molotov', 'decoy'];
-const TYPE_FILTER_LABEL: Record<TypeFilter, string> = { smoke: 'Smoke', flash: 'Flash', he: 'HE', molotov: 'Molotov', decoy: 'Decoy' };
-const typeKey = (t: NadeType): TypeFilter => (t === 'incendiary' ? 'molotov' : t);
-
-/** The map view's filters: null shows everything. */
-interface Filter { side: Side | null; type: TypeFilter | null }
-const matches = (l: Lineup, f: Filter) => (!f.side || l.side === f.side) && (!f.type || typeKey(l.type) === f.type);
-
-type Route = { view: 'home' } | { view: 'map'; map: MapInfo; filter: Filter; lineup?: Lineup } | { view: Page; arg?: string };
+type Route = { view: 'home' } | { view: 'map'; map: MapInfo; filter: Filter; lineup?: Lineup; execute?: Execute; player?: number; editor?: 'new' | 'edit' } | { view: Page; arg?: string };
+type MapRoute = Extract<Route, { view: 'map' }>;
 const PAGES: Page[] = ['signin', 'signup', 'welcome', 'account', 'users', 'review', 'guide', 'settings', 'about'];
 
 /** "21 Dec 2026": the day a lineup was recorded, spelled out so it can't be misread. */
@@ -47,7 +31,7 @@ function recordedDate(iso: string): string {
 }
 
 function parseRoute(): Route {
-  // #/<map>[/<t|ct>][/<type>][/<lineup id>]: the side and type segments are optional filters.
+  // #/<map>[/<t|ct>][/<type>][/<lineup id>, or /execute/...]: the side and type segments are optional filters.
   const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
   const mapId = parts.shift();
   if (PAGES.includes(mapId as Page)) return { view: mapId as Page, arg: parts[0] };
@@ -57,9 +41,15 @@ function parseRoute(): Route {
   const s = parts[0]?.toUpperCase();
   if (s === 'T' || s === 'CT') { filter.side = s; parts.shift(); }
   if (TYPE_FILTERS.includes(parts[0] as TypeFilter)) filter.type = parts.shift() as TypeFilter;
-  const lineupId = parts[0];
-  const lineup = lineupId ? lineups.find((l) => l.map === map.id && l.id === lineupId) : undefined;
-  return { view: 'map', map, filter, lineup };
+  const find = (id?: string) => (id ? lineups.find((l) => l.map === map.id && l.id === id) : undefined);
+  if (parts[0] !== 'execute') return { view: 'map', map, filter, lineup: find(parts[0]) };
+  // .../execute/new, or .../execute/<id>[/edit], or .../execute/<id>[/p<player>][/<lineup id>]
+  if (parts[1] === 'new') return { view: 'map', map, filter, editor: canReview() ? 'new' : undefined };
+  const execute = executes.find((e) => e.map === map.id && e.id === parts[1]);
+  if (!execute) return { view: 'map', map, filter };
+  if (parts[2] === 'edit') return { view: 'map', map, filter, execute, editor: canReview() ? 'edit' : undefined };
+  const player = /^p([1-5])$/.exec(parts[2] ?? '');
+  return { view: 'map', map, filter, execute, player: player ? Number(player[1]) : undefined, lineup: find(parts[player ? 3 : 2]) };
 }
 
 /** The filters in the current address. */
@@ -67,9 +57,6 @@ function routeFilter(): Filter {
   const r = parseRoute();
   return r.view === 'map' ? r.filter : { side: null, type: null };
 }
-
-const href = (map: string, f?: Partial<Filter> | null, lineup?: string) =>
-  `#/${[map, f?.side?.toLowerCase(), f?.type, lineup].filter(Boolean).join('/')}`;
 
 // ---------- home ----------
 function renderHome() {
@@ -96,14 +83,33 @@ function renderHome() {
 }
 
 // ---------- map ----------
-function renderMap(map: MapInfo, f: Filter, selected?: Lineup) {
+/** Whether a lineup is on the lower level of its map. */
+const onLower = (map: MapInfo, l?: Lineup) => !!l && isLower(map, l.to ?? l.from);
+/** The execute whose level is shown: opening another one picks its level, after that it's up to the visitor. */
+let levelFor: string | undefined;
+
+function renderMap(route: MapRoute) {
+  const { map, filter: f, lineup: selected, execute, player, editor } = route;
+  // The nades to number on the map: those of the execute that is open or being made.
+  const steps = editor ? editorSteps(map, execute) : execute && !selected ? execute.steps : [];
+  const mine = new Set(steps.filter((s) => editor || !player || s.player === player).map((s) => s.lineup));
+  const inSteps = new Set(steps.map((s) => s.lineup));
+  const showing = steps.length && !editor ? `${execute!.id}/${player ?? ''}` : undefined;
   if (!map.hasLower) lowerLevel = false;
-  else if (selected) lowerLevel = isLower(map, selected.to ?? selected.from);
-  document.title = `${[map.name, f.side, f.type && TYPE_FILTER_LABEL[f.type]].filter(Boolean).join(' ')} | ${siteTitle()}`;
+  else if (selected) lowerLevel = onLower(map, selected);
+  else if (showing && showing !== levelFor) lowerLevel = onLower(map, lineups.find((l) => l.map === map.id && mine.has(l.id)));
+  levelFor = showing;
+  document.title = `${execute && !selected ? `${execute.title}, ` : ''}${[map.name, f.side, f.type && TYPE_FILTER_LABEL[f.type]].filter(Boolean).join(' ')} | ${siteTitle()}`;
 
   const onMap = lineups.filter((l) => l.map === map.id);
   const shown = onMap.filter((l) => matches(l, f));
-  const visible = shown.filter((l) => !map.hasLower || isLower(map, l.to ?? l.from) === lowerLevel);
+  const here = (l: Lineup) => !map.hasLower || onLower(map, l) === lowerLevel;
+  const visible = shown.filter(here);
+  // On the map also the execute's own nades, whatever the filters say, and those on top.
+  const drawn = onMap.filter((l) => here(l) && (inSteps.has(l.id) || matches(l, f))).sort((a, b) => Number(mine.has(a.id)) - Number(mine.has(b.id)));
+  const linkTo = (l: Lineup) => (execute && !editor && (selected || inSteps.has(l.id)) && execute.steps.some((s) => s.lineup === l.id) ? execHref(map.id, f, execute.id, player, l.id) : href(map.id, f, l.id));
+  // While making an execute, the filters are for finding lineups: they don't leave it.
+  const filterHref = (to: Filter) => (editor ? href(map.id, to, editor === 'new' ? 'execute/new' : `execute/${execute!.id}/edit`) : href(map.id, to));
   // Each filter's counts respect the other filter.
   const sideCount = (s: Side) => onMap.filter((l) => matches(l, { ...f, side: s })).length;
   const typeCount = (t: TypeFilter) => onMap.filter((l) => matches(l, { ...f, type: t })).length;
@@ -119,41 +125,62 @@ function renderMap(map: MapInfo, f: Filter, selected?: Lineup) {
       <h1>${esc(map.name)}</h1>
       <nav class="sides" title="Show only one side. Click it again to show both.">
         ${(['T', 'CT'] as Side[])
-          .map((s) => `<a class="side ${s.toLowerCase()} ${!f.side || s === f.side ? 'on' : ''}" href="${href(map.id, { ...f, side: s === f.side ? null : s })}">${s}<small>${sideCount(s)}</small></a>`)
+          .map((s) => `<a class="side ${s.toLowerCase()} ${!f.side || s === f.side ? 'on' : ''}" href="${filterHref({ ...f, side: s === f.side ? null : s })}">${s}<small>${sideCount(s)}</small></a>`)
           .join('')}
       </nav>
       ${types.length ? `<nav class="types" title="Show only one grenade type. Click it again to show all.">
         ${types
-          .map((t) => `<a class="type ${!f.type || t === f.type ? 'on' : ''}" href="${href(map.id, { ...f, type: t === f.type ? null : t })}" title="${t === 'molotov' ? 'Molotov and incendiary' : TYPE_FILTER_LABEL[t]}">${nadeIcon(t)}${TYPE_FILTER_LABEL[t]}<small>${typeCount(t)}</small></a>`)
+          .map((t) => `<a class="type ${!f.type || t === f.type ? 'on' : ''}" href="${filterHref({ ...f, type: t === f.type ? null : t })}" title="${t === 'molotov' ? 'Molotov and incendiary' : TYPE_FILTER_LABEL[t]}">${nadeIcon(t)}${TYPE_FILTER_LABEL[t]}<small>${typeCount(t)}</small></a>`)
           .join('')}
       </nav>` : ''}
       ${map.hasLower ? `<nav class="levels"><button data-level="upper" class="${lowerLevel ? '' : 'on'}">Upper</button><button data-level="lower" class="${lowerLevel ? 'on' : ''}">Lower</button></nav>` : ''}
       ${accountHtml()}
     </header>
-    <main class="map-view ${selected ? 'has-detail' : ''}">
+    <main class="map-view ${selected || player ? 'has-detail' : ''}">
       <section class="radar-wrap">
         <img class="map-bg" src="/maps/${map.id}/cover.webp" alt="" decoding="sync" />
-        <div class="radar ${selected ? 'has-selection' : ''}" style="--ar: ${vw / vh}">
+        <div class="radar ${selected || showing ? 'has-selection' : ''} ${showing ? 'executing' : ''}" style="--ar: ${vw / vh}">
           <svg viewBox="${vx} ${vy} ${vw} ${vh}">
             ${SVG_DEFS}
             <image href="${radarSrc}" x="0" y="0" width="${map.radarSize}" height="${map.radarSize}" />
-            ${visible.map((l) => markerSvg(map, l, l.id === selected?.id)).join('')}
+            ${drawn.map((l) => markerSvg(map, l, linkTo(l), l.id === selected?.id || mine.has(l.id), inSteps.has(l.id))).join('')}
+            ${stepNumbersSvg(map, drawn, steps, mine)}
           </svg>
         </div>
       </section>
-      <aside class="panel">${selected ? detailHtml(map, selected) : listHtml(map, f, shown, visible)}</aside>
+      <aside class="panel">${
+        editor ? editorHtml(map, f, execute)
+        : selected ? detailHtml(map, selected, execute && execHref(map.id, f, execute.id, player), execute)
+        : execute ? executeHtml(map, f, execute, player, (l) => !here(l))
+        : listHtml(map, f, shown, visible) + executesHtml(map, f)
+      }</aside>
     </main>
     <div class="lightbox" hidden><div class="large-picture"><img alt="" /><div class="aim-zoom" hidden></div></div></div>`;
 
-  bindMap(map, f);
+  bindMap(map, f, route);
 }
 
-function markerSvg(map: MapInfo, l: Lineup, selected: boolean) {
+/** The numbers of an execute's nades, where they land. */
+function stepNumbersSvg(map: MapInfo, drawn: Lineup[], steps: Execute['steps'], bright: Set<string>) {
+  const placed: [number, number][] = [];
+  const r = map.radarSize / 80;
+  return drawn.map((l) => {
+    const at = [...new Set(steps.filter((s) => s.lineup === l.id).map((s) => s.at))].join(', ');
+    const p = l.to ?? l.from;
+    if (!at || !p) return '';
+    let [x, y] = toRadar(map, p);
+    while (placed.some(([a, b]) => Math.hypot(a - x, b - y) < r * 2)) x += r * 2.1; // side by side, not on top of each other
+    placed.push([x, y]);
+    const w = Math.max(r * 2, r * (0.9 + at.length * 0.62));
+    return `<g class="step-number ${bright.has(l.id) ? '' : 'dim'}"><rect x="${x - w / 2}" y="${y - r}" width="${w}" height="${r * 2}" rx="${r}" /><text x="${x}" y="${y}" font-size="${r * 1.35}">${esc(at)}</text></g>`;
+  }).join('');
+}
+
+function markerSvg(map: MapInfo, l: Lineup, link: string, selected: boolean, inExecute: boolean) {
   const from = l.from ? toRadar(map, l.from) : undefined;
   const to = l.to ? toRadar(map, l.to) : undefined;
-  const link = href(map.id, routeFilter(), l.id);
   return `
-    <a href="${esc(link)}" class="lineup ${esc(l.type)} side-${esc(l.side).toLowerCase()} ${selected ? 'selected' : ''} ${l.approx ? 'approx' : ''}" data-id="${esc(l.id)}">
+    <a href="${esc(link)}" class="lineup ${esc(l.type)} side-${esc(l.side).toLowerCase()} ${selected ? 'selected' : ''} ${inExecute ? 'in-execute' : ''} ${l.approx ? 'approx' : ''}" data-id="${esc(l.id)}">
       <title>${esc(l.title)}</title>
       ${from && to ? `<line class="path" x1="${from[0]}" y1="${from[1]}" x2="${to[0]}" y2="${to[1]}" />` : ''}
       ${to ? landingSvg(l, to[0], to[1], map.scale) : ''}
@@ -215,19 +242,6 @@ function burstSvg(id: string, cx: number, cy: number, r: number, spikes: number,
     pts.push(`${(cx + Math.cos(a) * d).toFixed(1)},${(cy + Math.sin(a) * d).toFixed(1)}`);
   }
   return `<polygon class="${cls}" points="${pts.join(' ')}" fill="${fill}" />`;
-}
-
-/** Small icon for a grenade type, for the filters and the list. */
-function nadeIcon(t: TypeFilter | NadeType) {
-  const k = typeKey(t as NadeType);
-  const body: Record<TypeFilter, string> = {
-    smoke: '<circle cx="7" cy="11" r="4.5" fill="#cfd4da"/><circle cx="13" cy="11" r="4.5" fill="#e3e7eb"/><circle cx="10" cy="7.5" r="4.5" fill="#f2f4f6"/>',
-    flash: '<polygon points="10,1 11.6,7.4 17.8,5.5 12.9,10 17.8,14.5 11.6,12.6 10,19 8.4,12.6 2.2,14.5 7.1,10 2.2,5.5 8.4,7.4" fill="#fff4b8"/>',
-    he: '<polygon points="10,1 12,6.5 17.5,4.5 14,9 19,11 13.5,12.5 15,18 10,14.5 5,18 6.5,12.5 1,11 6,9 2.5,4.5 8,6.5" fill="#f0712c"/><circle cx="10" cy="10.5" r="2.6" fill="#ffd34a"/>',
-    molotov: '<path d="M10 1.5c.6 3.4 5.5 5.6 5.5 10.6a5.5 5.5 0 0 1-11 0c0-2.7 1.6-3.8 2.2-6.2.9 1.1 1.3 2.3 1.3 3.7 1.2-1.9 2.2-4.6 2-8.1z" fill="#f2652a"/><path d="M10 9.5c1.4 1.5 2.8 2.6 2.8 4.6a2.8 2.8 0 0 1-5.6 0c0-1.6 1.6-2.5 2.8-4.6z" fill="#ffc94a"/>',
-    decoy: '<circle cx="10" cy="10" r="3" fill="#a7afb8"/><circle cx="10" cy="10" r="6" fill="none" stroke="#a7afb8" stroke-width="1.2" stroke-dasharray="2 2"/><circle cx="10" cy="10" r="9" fill="none" stroke="#a7afb8" stroke-width="1" stroke-dasharray="2 2.5" opacity="0.6"/>',
-  };
-  return `<svg class="nade-icon" viewBox="0 0 20 20" aria-hidden="true">${body[k]}</svg>`;
 }
 
 /** Soft cluster of puffs, drawn at the smoke's real size. Puff layout is seeded by the lineup id so it stays stable. */
@@ -304,7 +318,8 @@ function listHtml(map: MapInfo, f: Filter, all: Lineup[], visible: Lineup[]) {
     </ul>`;
 }
 
-function detailHtml(map: MapInfo, l: Lineup) {
+/** back: the address of the execute it was opened from. */
+function detailHtml(map: MapInfo, l: Lineup, back?: string, execute?: Execute) {
   const editing = editingId === l.id;
   const setpos =
     l.setpos ??
@@ -323,6 +338,7 @@ function detailHtml(map: MapInfo, l: Lineup) {
     ? `<span class="air-time" title="From the throw until it blooms"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="14" r="8" /><path d="M12 14V9.5M9.5 2.5h5M12 2.5V6M18.5 7.5l1.5-1.5" /></svg>${l.airTime.toFixed(1)} s</span>` : '';
   return `
     <div class="detail">
+      ${back ? `<a class="back-to" href="${esc(back)}">← ${esc(execute!.title)}</a>` : ''}
       <div class="detail-head">
         <h2>${esc(l.title)}${l.author ? ` <small class="by">by ${esc(l.author)}</small>` : ''}</h2>
         ${
@@ -330,7 +346,7 @@ function detailHtml(map: MapInfo, l: Lineup) {
           : editing ? '<div class="head-actions"><button class="delete-btn">Delete</button><button class="edit-btn done">Done</button></div>'
           : '<div class="head-actions"><button class="edit-btn pen" title="Edit" aria-label="Edit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-5L16 4l4 4L9 19z M13.5 6.5l4 4" /></svg></button></div>'
         }
-        <a class="close" href="${href(map.id, routeFilter())}" title="Close" aria-label="Close">×</a>
+        <a class="close" href="${esc(back ?? href(map.id, routeFilter()))}" title="Close" aria-label="Close">×</a>
       </div>
       ${
         l.status !== 'pending' ? ''
@@ -389,12 +405,12 @@ function bindShots() {
   );
 }
 
-function bindMap(map: MapInfo, f: Filter) {
+function bindMap(map: MapInfo, f: Filter, route: MapRoute) {
   const radar = app.querySelector<HTMLDivElement>('.radar')!;
   const lightbox = app.querySelector<HTMLDivElement>('.lightbox')!;
 
   // Hovering a list row highlights its marker.
-  app.querySelectorAll<HTMLAnchorElement>('.lineup-list a').forEach((a) => {
+  app.querySelectorAll<HTMLElement>('.panel [data-id]:not(form)').forEach((a) => {
     const g = () => radar.querySelector(`.lineup[data-id="${a.dataset.id}"]`);
     a.addEventListener('mouseenter', () => g()?.classList.add('hover'));
     a.addEventListener('mouseleave', () => g()?.classList.remove('hover'));
@@ -403,7 +419,7 @@ function bindMap(map: MapInfo, f: Filter) {
   app.querySelectorAll<HTMLButtonElement>('[data-level]').forEach((b) =>
     b.addEventListener('click', () => {
       lowerLevel = b.dataset.level === 'lower';
-      location.hash = href(map.id, f);
+      if (route.lineup) location.hash = href(map.id, f);
       render();
     }),
   );
@@ -415,6 +431,8 @@ function bindMap(map: MapInfo, f: Filter) {
   bindReview(map, f);
   bindEdit(map, f);
   bindDelete(map, f);
+  if (route.editor) bindEditor(map, f, render, route.execute);
+  else if (route.execute) bindExecute();
 }
 
 // ---------- reviewing a suggestion ----------
@@ -510,7 +528,7 @@ function bindDelete(map: MapInfo, f: Filter) {
     if (!l) return;
     confirmModal({
       title: 'Delete this lineup?',
-      text: l.title,
+      text: `${l.title}${usedIn(l)}`,
       confirm: 'Delete',
       onConfirm: async () => {
         const res = await fetch(`/api/lineup/${l.map}/${l.id}`, { method: 'DELETE' });
@@ -541,7 +559,7 @@ function renderRoute() {
   if (signInRequired && !me && route.view !== 'signup') return renderSignin(lastPage, true, route.view === 'signin' ? route.arg : undefined);
   switch (route.view) {
     case 'home': return renderHome();
-    case 'map': return renderMap(route.map, route.filter, route.lineup);
+    case 'map': return renderMap(route);
     case 'signin': return me ? void (location.hash = lastPage) : renderSignin(lastPage, false, route.arg);
     case 'signup': return void renderSignup(route.arg ?? '');
     case 'welcome': return void renderWelcome();
@@ -561,7 +579,8 @@ addEventListener('keydown', (e) => {
   if (lb && !lb.hidden) return void (lb.hidden = true);
   if (editingId) { editingId = null; return render(); }
   const route = parseRoute();
-  if (route.view === 'map') location.hash = route.lineup ? href(route.map.id, route.filter) : '#/';
+  if (route.view === 'map' && route.editor) return cancelEditor(route.map, route.filter, route.execute);
+  if (route.view === 'map') location.hash = route.lineup && route.execute ? execHref(route.map.id, route.filter, route.execute.id, route.player) : route.lineup || route.execute ? href(route.map.id, route.filter) : '#/';
   else if (route.view !== 'home' && route.view !== 'signup') location.hash = lastPage;
 });
 // Picks up lineups added, changed or deleted on the server, in place: no page reload. Waits while
@@ -576,7 +595,9 @@ function startLiveUpdates() {
     if (clipIsOpen() || document.querySelector('.modal-back') || (lb && !lb.hidden)) return;
     if (editingId) return showNewMedia(); // still pending: the rest follows after the form
     // Pages with forms are left alone; the review queue and the maps refresh.
-    const v = parseRoute().view;
+    const r = parseRoute();
+    const v = r.view;
+    if (r.view === 'map' && r.editor) return;
     if (v !== 'home' && v !== 'map' && v !== 'review') return;
     pending = false;
     const panel = app.querySelector('.panel');

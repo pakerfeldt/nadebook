@@ -17,7 +17,7 @@ export async function addUser(dir, name, role) {
   return /signup\/(\S+)/.exec(stdout)[1];
 }
 
-export async function startServer(dir, more = {}) {
+export async function startServer(dir, more = {}, tries = 5) {
   const probe = net.createServer().listen(0);
   await once(probe, 'listening');
   const { port } = probe.address();
@@ -26,6 +26,9 @@ export async function startServer(dir, more = {}) {
   let log = '';
   p.stdout.on('data', (d) => { log += d; if (process.env.SHOW_LOG) process.stdout.write(d); });
   const url = `http://127.0.0.1:${port}`;
+  // Another test may have taken the port just now: its server would answer here, so wait for this one's own word.
+  for (let i = 0; i < 200 && p.exitCode === null && !log.includes(`on port ${port}`); i++) await new Promise((r) => setTimeout(r, 25));
+  if (p.exitCode !== null && tries > 1) return startServer(dir, more, tries - 1);
   for (let i = 0; i < 100 && !(await fetch(`${url}/healthz`).catch(() => null)); i++) await new Promise((r) => setTimeout(r, 50));
   return { url, pid: p.pid, log: () => log, stop: async () => { p.kill(); if (p.exitCode === null) await once(p, 'exit'); } };
 }

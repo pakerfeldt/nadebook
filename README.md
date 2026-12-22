@@ -36,7 +36,7 @@ A lineup book for Counter-Strike 2 that you host yourself. Record grenades in th
 | F9 | Cancel. |
 | F10 | Throw the last grenade again. |
 
-Only F6 and the throw are required. After F5, F6 and F7, stand still for half a second while the picture is taken. Without F5, or when more than 20 seconds pass before the throw, there is no video.
+Only F6 and the throw are required. After F5, F6 and F7, stand still for half a second while the picture is taken. Without F5 there is no video.
 
 Type `nade_capture_off` when you're done.
 

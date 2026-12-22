@@ -75,10 +75,15 @@ function Save-Shot([string]$path) {
 
 # --- clips ----------------------------------------------------------------------------------
 # A video from F5 until a second after the throw (recorder.cs). Without one everything else still works.
+# When the throw takes long, it is only the last part: every 10 seconds another recording starts, and the
+# oldest is dropped at 20. So two run at a time, and the throw is always in one of at least 10 seconds.
 $script:recs = @()          # being recorded: @{ lineup; r; file; stopAt; drop }
+$script:recNo = 0
 $script:canFilm = $false
 $script:filmError = ''      # said once, not after every F5
-$REC_MAX = 20               # seconds without a throw
+$REC_MAX = 20               # seconds before the throw, at most
+$REC_NEXT = 10              # seconds until the next recording starts
+$REC_GIVEUP = 180           # seconds without a throw
 
 function Load-Recorder {
   Get-ChildItem (Join-Path $root 'clip') -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
@@ -103,15 +108,28 @@ function Film-Failed([string]$why) {
 function Start-Rec($c) {
   # A clip whose grenade is thrown runs to its end; one that never got a throw is started over.
   foreach ($x in $script:recs) { if (-not $x.stopAt) { Stop-Rec $x $true } }
+  $c.filmFrom = Get-Date
+  Add-Rec $c
+}
+
+function Add-Rec($c) {
   if (-not $script:canFilm) { return }
   $p = Get-Process cs2 -ErrorAction SilentlyContinue | Select-Object -First 1
   if (-not $p) { return }
-  $x = @{ lineup = $c; r = (New-Object NbRecorder); file = (Join-Path $root "clip\$($c.id).mp4"); at = (Get-Date); stopAt = $null; drop = $false }
+  $script:recNo++
+  $x = @{ lineup = $c; r = (New-Object NbRecorder); file = (Join-Path $root "clip\$($c.id)-$script:recNo.mp4"); at = (Get-Date); stopAt = $null; drop = $false; next = $false }
   $x.r.Start([CsnWin]::Largest([uint32]$p.Id).ToInt64(), $x.file, 1080, 60, 10000000)
   $script:recs = @($script:recs) + $x
 }
 
 function Stop-Rec($x, [bool]$drop) { if ($drop) { $x.drop = $true }; $x.r.Stop() }
+
+# The throw: its longest recording goes on for another second, the other one isn't needed.
+function End-Rec($c) {
+  $mine = @($script:recs | Where-Object { [object]::ReferenceEquals($_.lineup, $c) -and -not $_.drop -and -not $_.r.Finished })
+  if (@($mine | Where-Object { $_.stopAt }).Count) { return }
+  for ($i = 0; $i -lt $mine.Count; $i++) { if ($i) { Stop-Rec $mine[$i] $true } else { $mine[$i].stopAt = (Get-Date).AddSeconds(1) } }
+}
 
 function Drop-Clip($c) {
   foreach ($x in $script:recs) { if ([object]::ReferenceEquals($x.lineup, $c)) { Stop-Rec $x $true } }
@@ -125,7 +143,12 @@ function Rec-Tick {
   foreach ($x in @($script:recs)) {
     if (-not $x.r.Finished) {
       if ($x.stopAt) { if ($now -ge $x.stopAt) { Stop-Rec $x $false } }
-      elseif (-not $x.drop -and ($now - $x.at).TotalSeconds -ge $REC_MAX) { Stop-Rec $x $true; Say "No video: over $REC_MAX seconds. F5 starts over." }
+      elseif (-not $x.drop) {
+        $age = ($now - $x.at).TotalSeconds
+        if (($now - $x.lineup.filmFrom).TotalSeconds -ge $REC_GIVEUP) { Stop-Rec $x $true; Say 'No video: waited too long. F5 starts over.' }
+        elseif ($age -ge $REC_NEXT -and -not $x.next) { $x.next = $true; Add-Rec $x.lineup }
+        elseif ($age -ge $REC_MAX) { Stop-Rec $x $true }
+      }
       continue
     }
     $script:recs = @($script:recs | Where-Object { -not [object]::ReferenceEquals($_, $x) })
@@ -831,7 +854,7 @@ function New-Lineup {
     title = "New lineup $((Get-Date).ToString('HH:mm'))"
     from = $null; angle = $null; setpos = $null
     position = $false; aim = $false; result = $false; to = $null; throwCmd = $null
-    saved = $false; n = 0; click = $null; clip = $null; airTime = $null; feet = $null; styleByHand = $false
+    saved = $false; n = 0; click = $null; clip = $null; airTime = $null; feet = $null; styleByHand = $false; filmFrom = $null
     style = 'regular'      # once another lineup is being recorded; $state.style until then
     thrown = $false        # in the air or landed
     unsent = New-Object System.Collections.Generic.HashSet[string]
@@ -1020,7 +1043,7 @@ function On-Line([string]$line) {
     $script:flying = @($script:flying | Where-Object { ((Get-Date) - $_.at).TotalSeconds -lt 40 }) + @{ lineup = $c; kind = $Matches[3]; at = Get-Date; aimed = [bool]($c -and $c.aim) }
     if ($c -and $c.aim) {
       $c.thrown = $true
-      foreach ($x in $script:recs) { if ([object]::ReferenceEquals($x.lineup, $c) -and -not $x.stopAt) { $x.stopAt = (Get-Date).AddSeconds(1) } }
+      End-Rec $c
     }
     if ($c) { $c.throwCmd = "sv_throw_$($thrown[3]) $($thrown[4].Trim())"; $c.side = $state.side; Detect-Throw $c }
     return

@@ -85,7 +85,7 @@ The version is one whole number in `tools/capture/app.json`. Raise it whenever t
 
 ```sh
 npm run build:app
-gh release create app-v22 dist-app/Nadebook-v22.zip --title "Windows app v22"
+gh release create app-v23 dist-app/Nadebook-v23.zip --title "Windows app v23"
 ```
 
 The tag and the file name must look like this: the app and the site work out the address from the version.

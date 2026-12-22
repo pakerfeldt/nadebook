@@ -1,0 +1,21 @@
+# Nadebook with Docker Compose. Put it behind a reverse proxy or a Cloudflare tunnel for HTTPS.
+#
+#   docker compose up -d
+#   docker compose logs nadebook      # the first admin's sign-up link (NADEBOOK_ADMIN)
+services:
+  nadebook:
+    image: pakerfeldt/nadebook:latest
+    restart: unless-stopped
+    ports:
+      # Only this computer can reach it, such as a reverse proxy on it. "8080:8080" opens it to your network.
+      - "127.0.0.1:8080:8080"
+    environment:
+      NADEBOOK_ACCESS: protected        # or public: anyone can see the published lineups
+      NADEBOOK_NAME: ""                 # the site's title becomes "Nadebook - <name>"
+      NADEBOOK_URL: ""                  # e.g. https://nadebook.example.com, for whole sign-up links
+      NADEBOOK_ADMIN: ""                # your name: becomes the first admin, sign-up link in the log
+      NADEBOOK_PROXY: ""                # behind Cloudflare: cloudflare. Behind another reverse proxy: forwarded.
+                                        # Without it, all visitors through the proxy share one sign-in limit.
+      # NADEBOOK_APP: "off"             # don't offer the capture program (own: see docs/settings.md)
+    volumes:
+      - ./nadebook-data:/data           # lineups, trash and users

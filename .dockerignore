@@ -1,0 +1,12 @@
+*
+!package.json
+!package-lock.json
+!index.html
+!tsconfig.json
+!vite.config.ts
+!public
+!src
+!server
+server/target
+!tools/build-app.mjs
+!tools/capture

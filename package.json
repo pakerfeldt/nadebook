@@ -1,0 +1,25 @@
+{
+  "name": "nadebook",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "tsc --noEmit && vite build && node tools/build-app.mjs",
+    "build:server": "cargo build --release --quiet --manifest-path server/Cargo.toml",
+    "nadebook": "cargo run --release --quiet --manifest-path server/Cargo.toml --",
+    "build:app": "node tools/build-app.mjs",
+    "preview": "vite preview --host",
+    "cap": "node tools/cap.mjs",
+    "name": "npm run -s nadebook -- name",
+    "pc": "node tools/pc-dev.mjs",
+    "test": "npm run -s build:server && node --test test/*.test.mjs",
+    "start": "npm run -s nadebook",
+    "user": "npm run -s nadebook -- user"
+  },
+  "devDependencies": {
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4"
+  },
+  "version": "0.12.3"
+}

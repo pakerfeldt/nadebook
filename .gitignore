@@ -1,0 +1,14 @@
+node_modules
+dist
+dist-app
+target
+
+# Lineups, users and screenshots
+content
+data
+screenshots
+
+# This computer's own settings and scripts
+local
+.env*
+!.env.example

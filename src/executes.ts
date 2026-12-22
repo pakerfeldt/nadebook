@@ -1,7 +1,7 @@
 // Executes: a map's lineups thrown together, in order, each by one of up to five players. Shown under the
 // lineup list; opening one numbers its nades on the map. Admins and publishers make and change them.
 import { api, canReview } from './auth';
-import { aimBoxHtml } from './clip';
+import { aimBoxHtml, LARGE } from './clip';
 import { executes, lineups, loadLineups, MAX_PLAYERS, NADE_LABEL, type Execute, type Lineup, type MapInfo, type Side, type Step } from './data';
 import { CLICK_LABEL, href, matches, mouseIcon, nadeIcon, throwLabel, type Filter } from './shared';
 import { confirmModal, esc, showError } from './ui';
@@ -37,6 +37,33 @@ export function executesHtml(map: MapInfo, f: Filter) {
     </section>`;
 }
 
+function aimHtml(l: Lineup, label: string, how = '') {
+  const caption = `<figcaption>${esc(label)}${how ? ` <small>${esc(how)}</small>` : ''}</figcaption>`;
+  return aimBoxHtml({ ...l, clip: undefined }, l.images.aim
+    ? `<figure class="shot aim"><img src="${esc(l.images.aim)}" alt="${esc(label)}" />${caption}</figure>`
+    : `<figure class="shot aim missing"><div>No aim picture</div>${caption}</figure>`);
+}
+
+const largeHref = (map: string, f: Filter, id: string, player: number) => `${execHref(map, f, id, player)}/large`;
+
+/** One player's aim pictures instead of the map, as large as they fit together. */
+export function largeHtml(map: MapInfo, f: Filter, e: Execute, player: number) {
+  const mine = e.steps.filter((s) => s.player === player).map((s) => ({ s, l: lineupOf(map, s) })).filter((r): r is { s: Step; l: Lineup } => !!r.l);
+  // How many rows they take in 1, 2, 3 and 4 columns: the CSS picks what gives the largest pictures.
+  const rows = [1, 2, 3, 4].map((c) => `--r${c}: ${Math.max(1, Math.ceil(mine.length / c))}`).join('; ');
+  return `
+    <div class="large-view side-${esc(e.side).toLowerCase()}">
+      <div class="detail-head">
+        <h2><i class="side-tag">${esc(e.side)}</i>${esc(e.title)}</h2>
+        <nav class="players">${playersOf(e.steps).map((p) => `<a class="${p === player ? 'on' : ''}" href="${esc(largeHref(map.id, f, e.id, p))}">Player ${p}</a>`).join('')}</nav>
+        <a class="close" href="${esc(execHref(map.id, f, e.id, player))}" title="Back to the map" aria-label="Back to the map">×</a>
+      </div>
+      <div class="large-aims" style="${rows}"><div>
+        ${mine.length ? mine.map(({ s, l }) => aimHtml(l, `${s.at}. ${l.title}`, [throwLabel(l), l.click && CLICK_LABEL[l.click]].filter(Boolean).join(', '))).join('') : '<p class="muted">Nothing to throw.</p>'}
+      </div></div>
+    </div>`;
+}
+
 /** An open execute: its nades in order and, for one player, their aim pictures. */
 export function executeHtml(map: MapInfo, f: Filter, e: Execute, player: number | undefined, elsewhere: (l: Lineup) => boolean) {
   const rows = e.steps.map((s) => ({ s, l: lineupOf(map, s) })).filter((r): r is { s: Step; l: Lineup } => !!r.l);
@@ -49,7 +76,8 @@ export function executeHtml(map: MapInfo, f: Filter, e: Execute, player: number 
         ${canReview() ? `<div class="head-actions"><a class="edit-btn pen" href="${esc(execHref(map.id, f, e.id))}/edit" title="Edit" aria-label="Edit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-5L16 4l4 4L9 19z M13.5 6.5l4 4" /></svg></a></div>` : ''}
         <a class="close" href="${href(map.id, f)}" title="Close" aria-label="Close">×</a>
       </div>
-      <nav class="players">${tab(undefined, 'Everyone')}${playersOf(e.steps).map((p) => tab(p, `Player ${p}`)).join('')}</nav>
+      <nav class="players">${tab(undefined, 'Everyone')}${playersOf(e.steps).map((p) => tab(p, `Player ${p}`)).join('')}
+        ${player ? `<a class="enlarge" href="${esc(largeHref(map.id, f, e.id, player))}">${LARGE}Large</a>` : ''}</nav>
       ${rows.length ? '' : '<p class="muted">Its lineups are gone.</p>'}
       ${hidden ? `<p class="muted small">${count(hidden, 'nade')} on the other level.</p>` : ''}
       <ol class="steps">
@@ -60,12 +88,7 @@ export function executeHtml(map: MapInfo, f: Filter, e: Execute, player: number 
         </li>`).join('')}
       </ol>
       ${player ? `<div class="aims">
-        ${rows.filter((r) => r.s.player === player).map(({ s, l }) => {
-          const label = `${s.at}. ${l.title}`;
-          return aimBoxHtml({ ...l, clip: undefined }, l.images.aim
-            ? `<figure class="shot aim"><img src="${esc(l.images.aim)}" alt="${esc(label)}" /><figcaption>${esc(label)}</figcaption></figure>`
-            : `<figure class="shot aim missing"><div>No aim picture</div><figcaption>${esc(label)}</figcaption></figure>`);
-        }).join('')}
+        ${rows.filter((r) => r.s.player === player).map(({ s, l }) => aimHtml(l, `${s.at}. ${l.title}`)).join('')}
       </div>` : ''}
     </div>`;
 }

@@ -6,7 +6,7 @@ import { esc } from './ui';
 const icon = (d: string) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}" /></svg>`;
 const PLAY = icon('M7 4l13 8-13 8z');
 const PAUSE = icon('M6 4h4v16H6zM14 4h4v16h-4z');
-const LARGE = icon('M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5');
+export const LARGE = icon('M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5');
 
 /** The aim picture with its middle enlarged, as in the clip, and a Play button if there is a clip. */
 export const aimBoxHtml = (l: Lineup, picture: string) =>

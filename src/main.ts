@@ -5,7 +5,7 @@ import { executes, isLower, lineups, loadLineups, mapById, maps, NADE_LABEL, ref
 import { renderGuide, updateGuideBanner } from './guide';
 import { renderAccount, renderReview, renderSignin, renderSignup, renderUsers, renderWelcome } from './pages';
 import { renderAbout } from './about';
-import { bindEditor, bindExecute, cancelEditor, editorHtml, editorSteps, execHref, executeHtml, executesHtml, usedIn } from './executes';
+import { bindEditor, bindExecute, cancelEditor, editorHtml, editorSteps, execHref, executeHtml, executesHtml, largeHtml, usedIn } from './executes';
 import { renderSettings } from './settings';
 import { CLICK_LABEL, href, matches, mouseIcon, nadeIcon, throwLabel, typeKey, TYPE_FILTER_LABEL, TYPE_FILTERS, type Filter, type TypeFilter } from './shared';
 import { accountHtml, bindCopy, brandHtml, confirmModal, esc, showError } from './ui';
@@ -19,7 +19,7 @@ let editingId: string | null = null;
 
 // ---------- routing ----------
 type Page = 'signin' | 'signup' | 'welcome' | 'account' | 'users' | 'review' | 'guide' | 'settings' | 'about';
-type Route = { view: 'home' } | { view: 'map'; map: MapInfo; filter: Filter; lineup?: Lineup; execute?: Execute; player?: number; editor?: 'new' | 'edit' } | { view: Page; arg?: string };
+type Route = { view: 'home' } | { view: 'map'; map: MapInfo; filter: Filter; lineup?: Lineup; execute?: Execute; player?: number; large?: boolean; editor?: 'new' | 'edit' } | { view: Page; arg?: string };
 type MapRoute = Extract<Route, { view: 'map' }>;
 const PAGES: Page[] = ['signin', 'signup', 'welcome', 'account', 'users', 'review', 'guide', 'settings', 'about'];
 
@@ -43,12 +43,13 @@ function parseRoute(): Route {
   if (TYPE_FILTERS.includes(parts[0] as TypeFilter)) filter.type = parts.shift() as TypeFilter;
   const find = (id?: string) => (id ? lineups.find((l) => l.map === map.id && l.id === id) : undefined);
   if (parts[0] !== 'execute') return { view: 'map', map, filter, lineup: find(parts[0]) };
-  // .../execute/new, or .../execute/<id>[/edit], or .../execute/<id>[/p<player>][/<lineup id>]
+  // .../execute/new, or .../execute/<id>[/edit], or .../execute/<id>[/p<player>[/large]][/<lineup id>]
   if (parts[1] === 'new') return { view: 'map', map, filter, editor: canReview() ? 'new' : undefined };
   const execute = executes.find((e) => e.map === map.id && e.id === parts[1]);
   if (!execute) return { view: 'map', map, filter };
   if (parts[2] === 'edit') return { view: 'map', map, filter, execute, editor: canReview() ? 'edit' : undefined };
   const player = /^p([1-5])$/.exec(parts[2] ?? '');
+  if (player && parts[3] === 'large') return { view: 'map', map, filter, execute, player: Number(player[1]), large: true };
   return { view: 'map', map, filter, execute, player: player ? Number(player[1]) : undefined, lineup: find(parts[player ? 3 : 2]) };
 }
 
@@ -89,7 +90,7 @@ const onLower = (map: MapInfo, l?: Lineup) => !!l && isLower(map, l.to ?? l.from
 let levelFor: string | undefined;
 
 function renderMap(route: MapRoute) {
-  const { map, filter: f, lineup: selected, execute, player, editor } = route;
+  const { map, filter: f, lineup: selected, execute, player, large, editor } = route;
   // The nades to number on the map: those of the execute that is open or being made.
   const steps = editor ? editorSteps(map, execute) : execute && !selected ? execute.steps : [];
   const mine = new Set(steps.filter((s) => editor || !player || s.player === player).map((s) => s.lineup));
@@ -136,7 +137,7 @@ function renderMap(route: MapRoute) {
       ${map.hasLower ? `<nav class="levels"><button data-level="upper" class="${lowerLevel ? '' : 'on'}">Upper</button><button data-level="lower" class="${lowerLevel ? 'on' : ''}">Lower</button></nav>` : ''}
       ${accountHtml()}
     </header>
-    <main class="map-view ${selected || player ? 'has-detail' : ''}">
+    <main class="map-view ${large ? 'large' : selected || player ? 'has-detail' : ''}">
       <section class="radar-wrap">
         <img class="map-bg" src="/maps/${map.id}/cover.webp" alt="" decoding="sync" />
         <div class="radar ${selected || showing ? 'has-selection' : ''} ${showing ? 'executing' : ''}" style="--ar: ${vw / vh}">
@@ -151,6 +152,7 @@ function renderMap(route: MapRoute) {
       <aside class="panel">${
         editor ? editorHtml(map, f, execute)
         : selected ? detailHtml(map, selected, execute && execHref(map.id, f, execute.id, player), execute)
+        : large ? largeHtml(map, f, execute!, player!)
         : execute ? executeHtml(map, f, execute, player, (l) => !here(l))
         : listHtml(map, f, shown, visible) + executesHtml(map, f)
       }</aside>
@@ -580,7 +582,7 @@ addEventListener('keydown', (e) => {
   if (editingId) { editingId = null; return render(); }
   const route = parseRoute();
   if (route.view === 'map' && route.editor) return cancelEditor(route.map, route.filter, route.execute);
-  if (route.view === 'map') location.hash = route.lineup && route.execute ? execHref(route.map.id, route.filter, route.execute.id, route.player) : route.lineup || route.execute ? href(route.map.id, route.filter) : '#/';
+  if (route.view === 'map') location.hash = (route.lineup || route.large) && route.execute ? execHref(route.map.id, route.filter, route.execute.id, route.player) : route.lineup || route.execute ? href(route.map.id, route.filter) : '#/';
   else if (route.view !== 'home' && route.view !== 'signup') location.hash = lastPage;
 });
 // Picks up lineups added, changed or deleted on the server, in place: no page reload. Waits while

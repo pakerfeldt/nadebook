@@ -508,3 +508,27 @@ kbd {
 .step-number.dim { opacity: 0.35; }
 .step-number rect { fill: #101318; stroke: #fff; stroke-width: 1.5; }
 .step-number text { fill: #fff; font-weight: 700; text-anchor: middle; dominant-baseline: central; }
+
+.players .enlarge { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+.enlarge svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+/* One player's aim pictures instead of the map. */
+.map-view.large { grid-template-columns: 1fr; }
+.map-view.large .radar-wrap { display: none; }
+.map-view.large .panel { border: 0; background: var(--bg); padding: 14px 18px 18px; overflow: hidden; }
+.large-view { height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 14px; }
+.large-view .detail-head { align-items: center; gap: 18px; }
+.large-view .detail-head h2 { flex: none; margin: 0; }
+.large-view .players { flex: 1; }
+.large-aims { container-type: size; }
+.large-aims > div {
+  --gap: 12px;
+  --w: max(
+    min(100cqw, (100cqh - (var(--r1) - 1) * var(--gap)) / var(--r1) * 16 / 9),
+    min((100cqw - var(--gap)) / 2, (100cqh - (var(--r2) - 1) * var(--gap)) / var(--r2) * 16 / 9),
+    min((100cqw - 2 * var(--gap)) / 3, (100cqh - (var(--r3) - 1) * var(--gap)) / var(--r3) * 16 / 9),
+    min((100cqw - 3 * var(--gap)) / 4, (100cqh - (var(--r4) - 1) * var(--gap)) / var(--r4) * 16 / 9));
+  height: 100%; display: flex; flex-wrap: wrap; gap: var(--gap); justify-content: center; align-content: center;
+}
+.large-aims .aim-box { flex: none; width: calc(var(--w) - 1px); }
+.large-aims figcaption { max-width: calc(100% - 16px); font-size: 15px; text-transform: none; letter-spacing: 0; }
+.large-aims figcaption small { margin-left: 6px; font-size: 13px; font-weight: 500; opacity: 0.8; }

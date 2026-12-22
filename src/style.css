@@ -182,7 +182,7 @@ code { font-family: ui-monospace, 'JetBrains Mono', Consolas, monospace; font-si
   border-radius: 7px; background: var(--bg-3); font-size: 20px; line-height: 1;
 }
 .close:hover { background: var(--line); }
-.notes { margin: 0; line-height: 1.5; color: #c8ccd4; }
+.notes { margin: 0; line-height: 1.5; color: #c8ccd4; white-space: pre-line; overflow-wrap: anywhere; }
 
 .shot { margin: 0; position: relative; }
 .shot img {

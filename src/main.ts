@@ -315,7 +315,6 @@ function detailHtml(map: MapInfo, l: Lineup) {
       : `<figure class="shot ${key} missing"><div>No shot yet</div><figcaption>${label}</figcaption></figure>`;
   const side = `
         <div class="detail-side">
-          ${l.notes ? `<p class="notes">${esc(l.notes)}</p>` : ''}
           ${setpos ? `<button class="copy" data-copy="${esc(setpos)}" title="Paste into the CS2 console to stand on the spot"><small>Go to the spot</small><code>${esc(setpos)}</code><span>Copy</span></button>` : ''}
           ${l.throwCmd ? `<button class="copy" data-copy="${esc(l.throwCmd)}" title="Paste into the CS2 console (practice, sv_cheats 1) to replay this exact throw"><small>Replay the throw</small><code>${esc(l.throwCmd)}</code><span>Copy</span></button>` : ''}
         </div>`;
@@ -349,7 +348,7 @@ function detailHtml(map: MapInfo, l: Lineup) {
         }
         ${l.approx ? '<b class="approx-badge" title="Placed by hand. Re-capture with getpos for exact spots.">approx position</b>' : ''}
       </div>
-      <p class="meta">${esc(NADE_LABEL[l.type] ?? l.type)}${l.captured ? `, recorded ${recordedDate(l.captured)}` : ''}${l.game?.version ? `, CS2 ${esc(l.game.version)}` : ''}</p>
+      ${l.notes && !editing ? `<p class="notes">${esc(l.notes)}</p>` : ''}
       <div class="media" data-files="${esc(JSON.stringify([l.images, l.clip]))}">
       ${aimBoxHtml(l, shot('aim', 'Aim'))}
       <div class="shot-row">
@@ -358,6 +357,7 @@ function detailHtml(map: MapInfo, l: Lineup) {
       </div>
       ${l.images.result ? side : ''}
       </div>
+      <p class="meta">${esc(NADE_LABEL[l.type] ?? l.type)}${l.captured ? `, recorded ${recordedDate(l.captured)}` : ''}${l.game?.version ? `, CS2 ${esc(l.game.version)}` : ''}</p>
     </div>`;
 }
 

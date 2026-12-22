@@ -56,7 +56,7 @@ test('only admins and publishers may', async () => {
 });
 
 test('wrong ones are refused', async () => {
-  for (const steps of [[], 'x', [step(one, 0, 1)], [step(one, 6, 1)], [step(one, 1.5, 1)], [step(one, 1, 0)], [step(one, 1, 2), step(two, 1, 1)], [step('../x', 1, 1)], [step('nope', 1, 1)],
+  for (const steps of [[], 'x', [step(one, 0, 1)], [step(one, 6, 1)], [step(one, 1.5, 1)], [step(one, 1, 0)], [step(one, 1, 1), step(two, 1, 1)], [step(one, 1, 2), step(two, 1, 1)], [step('../x', 1, 1)], [step('nope', 1, 1)],
     [step(waiting, 1, 1)], Array(51).fill(step(one, 1, 1))]) assert.equal((await make(steps)).status, 400, JSON.stringify(steps).slice(0, 80));
   assert.equal((await make([step(one, 1, 1)], { title: '  ' })).status, 400);
   assert.equal((await make([step(one, 1, 1)], { side: 'X' })).status, 400);

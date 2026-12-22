@@ -91,8 +91,20 @@ function draftFor(map: MapInfo, e?: Execute, side: Side = 'T'): Draft {
     draft = { of, title: e?.title ?? '', side: e?.side ?? side, rows, players: Math.max(1, ...rows.map((r) => r.player)), player: 1, changed: false };
   }
   draft.rows = draft.rows.filter((r) => lineupOf(map, r)); // deleted meanwhile
-  if (draft.rows[0]) draft.rows[0].same = false;
+  separate(draft.rows);
   return draft;
+}
+
+/** The players who throw at the same time as row i would, if it went with the one above it. */
+function groupAbove(rows: Row[], i: number) {
+  const players: number[] = [];
+  for (let j = i - 1; j >= 0; j--) { players.push(rows[j].player); if (!rows[j].same) break; }
+  return players;
+}
+const canJoin = (rows: Row[], i: number) => i > 0 && !groupAbove(rows, i).includes(rows[i].player);
+/** Nobody throws two nades at once: after any change, a row that can't go with the one above it doesn't. */
+function separate(rows: Row[]) {
+  rows.forEach((r, i) => { if (r.same && !canJoin(rows, i)) r.same = false; });
 }
 
 function toSteps(rows: Row[]): Step[] {
@@ -138,8 +150,8 @@ export function editorHtml(map: MapInfo, f: Filter, e?: Execute) {
           return `<li data-id="${esc(l.id)}" data-row="${i}" class="${r.same ? 'same' : ''}">
             <button type="button" class="grip" title="Drag to move" aria-label="Move, with the arrow keys">⠿</button>
             <b class="number">${steps[i].at}</b>
-            <span class="what">${typeIcon(l)}<span>${esc(l.title)}</span></span>
-            ${i ? `<button type="button" class="same-time ${r.same ? 'on' : ''}" aria-pressed="${r.same}" title="Same time as the one above">Same time</button>` : ''}
+            <div class="what-when"><span class="what">${typeIcon(l)}<span>${esc(l.title)}</span></span>
+            ${canJoin(d.rows, i) ? `<button type="button" class="same-time ${r.same ? 'on' : ''}" aria-pressed="${r.same}">Same time as ${esc(lineupOf(map, d.rows[i - 1])!.title)}</button>` : ''}</div>
             <select class="row-player" aria-label="Player">${Array.from({ length: d.players }, (_, p) => `<option value="${p + 1}" ${p + 1 === r.player ? 'selected' : ''}>Player ${p + 1}</option>`).join('')}</select>
             <button type="button" class="take" title="Remove" aria-label="Remove">×</button>
           </li>`;
@@ -186,7 +198,7 @@ export function bindEditor(map: MapInfo, f: Filter, render: () => void, e?: Exec
   on('.add-player', 'click', () => { d.player = ++d.players; redraw(); });
   on('.same-time', 'click', (b) => change(() => { const r = d.rows[rowOf(b)]; r.same = !r.same; }));
   on<HTMLSelectElement>('.row-player', 'change', (s) => change(() => { d.rows[rowOf(s)].player = Number(s.value); }));
-  on('.take', 'click', (b) => change(() => { take(d.rows, rowOf(b)); if (d.rows[0]) d.rows[0].same = false; }));
+  on('.take', 'click', (b) => change(() => { take(d.rows, rowOf(b)); }));
   on('[data-add]', 'click', (a, ev) => { ev.preventDefault(); add(a.dataset.add!); });
   document.querySelectorAll<SVGAElement>('.radar .lineup').forEach((a) => a.addEventListener('click', (ev) => {
     ev.preventDefault();

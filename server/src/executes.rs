@@ -57,7 +57,7 @@ fn fill(e: &mut Map<String, Value>, map: &str, sent: &Value) -> Result<(), Fail>
         return Err(refuse(400, format!("At most {MAX_STEPS} lineups.")));
     }
     let before: HashSet<String> = e.get("steps").and_then(Value::as_array).into_iter().flatten().map(|s| js::text(s.get("lineup"))).collect();
-    let (mut steps, mut last, mut n) = (vec![], 0, 0);
+    let (mut steps, mut last, mut n, mut throwing) = (vec![], 0, 0, HashSet::new());
     for s in sent_steps {
         let bad = || refuse(400, "bad value for \"steps\"");
         let id = s.get("lineup").and_then(Value::as_str).filter(|i| js::safe(i)).ok_or_else(bad)?;
@@ -69,6 +69,10 @@ fn fill(e: &mut Map<String, Value>, map: &str, sent: &Value) -> Result<(), Fail>
         }
         if at != last {
             n += 1; // 1, 2, 3 without gaps
+            throwing.clear();
+        }
+        if !throwing.insert(player) {
+            return Err(refuse(400, format!("Player {player} can't throw two at the same time.")));
         }
         last = at;
         steps.push(json!({ "lineup": id, "player": player, "at": n }));

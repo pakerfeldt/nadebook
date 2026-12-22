@@ -493,7 +493,9 @@ kbd {
 .steps button:hover { color: var(--text); }
 .steps .grip { cursor: grab; touch-action: none; }
 .steps .take { font-size: 18px; line-height: 1; }
-.steps .same-time { padding: 3px 8px; border: 1px solid var(--line); border-radius: 999px; font-size: 12px; }
+.steps .what-when { flex: 1; min-width: 0; display: grid; gap: 5px; justify-items: start; }
+.steps .what-when .what { max-width: 100%; }
+.steps .same-time { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 3px 9px; border: 1px solid var(--line); border-radius: 999px; font-size: 12px; }
 .steps .same-time.on { background: var(--accent); border-color: var(--accent); color: var(--bg); }
 .steps select { flex: none; font: inherit; font-size: 13px; padding: 4px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
 .edit-form.name-row { grid-template-columns: 1fr 90px; }

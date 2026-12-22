@@ -24,7 +24,7 @@
 //!   POST   /api/auth/invite/check       { token }               what this sign-up link is for: { name, reset }.
 //!                                       An invitation has a name when one was suggested
 //!   POST   /api/auth/invite             { token, name, password }   sign up, or choose a new password (signs in)
-//!   POST   /api/auth/name               { name }                change your name
+//!   POST   /api/auth/name               { name }                change your name (once in 30 days)
 //!   POST   /api/auth/password           { current, password, deleteKeys }   change your password
 //!   POST   /api/auth/steam              {} | { token } | { connect: true, password }   go to Steam: { url }.
 //!                                       To sign in, to accept a sign-up link, or to add Steam to your account
@@ -34,7 +34,7 @@
 //!   POST   /api/auth/keys                                       a new app key: { id, key } (shown once)
 //!   DELETE /api/auth/keys/<id>
 //!   GET    /api/users                                           admin: { users, invites }
-//!   PATCH  /api/users/<id>              { role }                admin
+//!   PATCH  /api/users/<id>              { role, name }          admin: one or both
 //!   POST   /api/users/<id>/link                                 admin: a new sign-up link (password reset)
 //!   DELETE /api/users/<id>                                      admin
 //!   POST   /api/invites                 { role, note }          admin: a new invitation: { id, token }
@@ -113,6 +113,9 @@ pub struct User {
     pub keys: Vec<Key>,
     #[serde(default)]
     created: Option<String>,
+    /// When they last got another name, unless that was right after they signed up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    renamed: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     guide_seen: Option<Value>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -187,7 +190,7 @@ pub struct Store {
 
 impl User {
     fn new(name: String, role: &str) -> User {
-        User { id: hex(&random::<8>()), name, role: role.into(), password: None, steam: None, link: None, keys: vec![], created: Some(js::now()), guide_seen: None, devices: vec![], other: Map::new() }
+        User { id: hex(&random::<8>()), name, role: role.into(), password: None, steam: None, link: None, keys: vec![], created: Some(js::now()), renamed: None, guide_seen: None, devices: vec![], other: Map::new() }
     }
     fn has_password(&self) -> bool {
         self.password.as_ref().is_some_and(|p| !p.is_empty())
@@ -197,7 +200,16 @@ impl User {
         self.has_password() || self.steam.is_some()
     }
     fn public(&self) -> Value {
-        json!({ "name": self.name, "role": self.role, "hasPassword": self.has_password(), "hasSteam": self.steam.is_some(), "guideSeen": js::truthy(self.guide_seen.as_ref()) })
+        json!({ "name": self.name, "role": self.role, "hasPassword": self.has_password(), "hasSteam": self.steam.is_some(), "guideSeen": js::truthy(self.guide_seen.as_ref()), "renameFrom": self.rename_from() })
+    }
+    /// When they can change their name again, or None when they can now. Admins always can.
+    fn rename_from(&self) -> Option<String> {
+        let next = js::date_ms(self.renamed.as_deref()?)? + RENAME_DAYS * DAY * 1000;
+        (self.role != "admin" && next > js::now_ms()).then(|| js::date(next))
+    }
+    /// Someone who just signed up can still try names.
+    fn is_new(&self) -> bool {
+        self.created.as_deref().and_then(js::date_ms).is_some_and(|t| js::now_ms() - t < DAY * 1000)
     }
     fn knows_device(&self, device: &str) -> bool {
         self.devices.iter().any(|d| d.is(device))
@@ -269,6 +281,9 @@ pub fn sha256(s: &str) -> String {
 fn new_token() -> String {
     BASE64_URL_SAFE_NO_PAD.encode(random::<32>())
 }
+/// People should be able to tell who made a lineup, so names don't change all the time.
+const RENAME_DAYS: i64 = 30;
+
 fn in_days(days: i64) -> String {
     js::in_seconds(days * DAY)
 }
@@ -831,6 +846,14 @@ fn answer(req: &Req, p: &str) -> Result<Res, Fail> {
                     return Err(refuse(400, TAKEN));
                 }
                 let mine = mine(now, &me)?;
+                if same_name(&mine.name) != same_name(&name) { // only upper and lower case: always fine
+                    if let Some(date) = mine.rename_from() {
+                        return Err(refuse(400, format!("You can change your name again on {}.", &date[..10])));
+                    }
+                    if !mine.is_new() {
+                        mine.renamed = Some(js::now());
+                    }
+                }
                 mine.name = name.clone();
                 Ok(mine.clone())
             })?;
@@ -890,19 +913,37 @@ fn answer(req: &Req, p: &str) -> Result<Res, Fail> {
             Ok(Res::json(200, json!({ "users": users, "invites": invites })))
         }
         ("PATCH", ["users", id]) => {
-            let role = js::text(req.json()?.get("role"));
-            if !ROLES.contains(&role.as_str()) {
+            let data = req.json()?;
+            let role = data.get("role").map(|r| js::text(Some(r)));
+            if role.as_ref().is_some_and(|r| !ROLES.contains(&r.as_str())) {
                 return Err(refuse(400, "Unknown role."));
             }
-            let name = update(|now| {
-                if role != "admin" && now.is_last_admin(id) {
+            let name = data.get("name").map(|n| good_name(&js::text(Some(n)))).transpose()?;
+            let (old, new) = update(|now| {
+                if role.as_ref().is_some_and(|r| r != "admin") && now.is_last_admin(id) {
                     return Err(refuse(400, "There has to be at least one admin."));
                 }
+                if name.as_ref().and_then(|n| now.find(n)).is_some_and(|u| u.id != *id) {
+                    return Err(refuse(400, TAKEN));
+                }
                 let u = now.by_id_mut(id).ok_or_else(no_such)?;
-                u.role = role.clone();
-                Ok(u.name.clone())
+                let old = u.name.clone();
+                if let Some(r) = &role {
+                    u.role = r.clone();
+                }
+                if let Some(n) = name.as_ref().filter(|n| **n != old) {
+                    u.name = n.clone();
+                    u.renamed = Some(js::now()); // so they can't just change it back
+                }
+                Ok((old, u.name.clone()))
             })?;
-            log(format!("[users] {} made {name} {role}", me.name));
+            if let Some(r) = &role {
+                log(format!("[users] {} made {old} {r}", me.name));
+            }
+            if old != new {
+                log(format!("[users] {} renamed {old} to {new}", me.name));
+                crate::lineups::bump(); // they show the name
+            }
             ok()
         }
         ("POST", ["users", id, "link"]) => {

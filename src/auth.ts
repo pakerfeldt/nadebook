@@ -3,7 +3,7 @@
 import type { Lineup } from './data';
 
 export type Role = 'admin' | 'publisher' | 'contributor';
-export interface Me { name: string; role: Role; hasPassword: boolean; hasSteam: boolean; guideSeen?: boolean }
+export interface Me { name: string; role: Role; hasPassword: boolean; hasSteam: boolean; guideSeen?: boolean; /** When they can change their name again, if not now. */ renameFrom: string | null }
 
 export const ROLE_LABEL: Record<Role, string> = { admin: 'Admin', publisher: 'Publisher', contributor: 'Contributor' };
 

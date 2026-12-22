@@ -155,7 +155,8 @@ export async function renderAccount(error = '') {
       </div>
       <form class="rename">
         <label>Name</label>
-        <div class="row"><input name="name" value="${esc(me.name)}" maxlength="32" aria-label="Name" required /><button class="btn">Change</button></div>
+        <div class="row"><input name="name" value="${esc(me.name)}" maxlength="32" aria-label="Name" required /><button class="btn" disabled>Change</button></div>
+        ${me.renameFrom ? `<p class="muted small">You can change it again on ${fmtDate(me.renameFrom)}.</p>` : ''}
       </form>
     </section>
     <section class="card">
@@ -191,7 +192,13 @@ export async function renderAccount(error = '') {
       <label class="check"><input name="deleteKeys" type="checkbox" /> Delete my app keys too</label>
       <button class="btn">Change password</button>
     </form>` : ''}`);
-  bindName(app.querySelector<HTMLFormElement>('form.rename')!, () => void renderAccount());
+  const nf = app.querySelector<HTMLFormElement>('form.rename')!;
+  bindName(nf, () => void renderAccount());
+  nf.querySelector('input')!.addEventListener('input', () => {
+    const name = formData(nf).name.trim();
+    // Only upper and lower case can always change.
+    nf.querySelector('button')!.disabled = name === me!.name || (!!me!.renameFrom && name.toLowerCase() !== me!.name.toLowerCase());
+  });
   const st = app.querySelector<HTMLFormElement>('form.steam-account');
   if (st && STEAM_ERROR[error]) formError(st, STEAM_ERROR[error]);
   st?.addEventListener('submit', (e) => {
@@ -289,10 +296,11 @@ export async function renderUsers(reveal?: { token: string; name?: string }) {
         <thead><tr><th>Name</th><th>Role</th><th>Signs in with</th><th></th></tr></thead>
         <tbody>${users.map((u) => `
           <tr data-user="${esc(u.id)}">
-            <td>${esc(u.name)}${u.name === me!.name ? ' <span class="muted">(you)</span>' : ''}</td>
+            <td class="name">${esc(u.name)}${u.name === me!.name ? ' <span class="muted">(you)</span>' : ''}</td>
             <td><select class="role">${roleOptions(u.role)}</select></td>
             <td class="muted">${[u.hasPassword ? 'Password' : '', u.steam ? `<a href="https://steamcommunity.com/profiles/${esc(u.steam)}" target="_blank" rel="noopener">Steam</a>` : ''].filter(Boolean).join(', ')}</td>
             <td class="actions">
+              <button class="btn subtle rename">Rename</button>
               <button class="btn subtle new-link" title="A new sign-up link, e.g. for a forgotten password">New link</button>
               ${u.name === me!.name ? '' : '<button class="btn subtle danger-text remove">Remove</button>'}
             </td>
@@ -332,6 +340,22 @@ export async function renderUsers(reveal?: { token: string; name?: string }) {
     const u = users.find((x) => x.id === tr.dataset.user)!;
     const url = `/api/users/${u.id}`;
     bindRow(tr, url, u.name, `Remove ${u.name}?`, 'They can no longer sign in, and their app keys stop working. Their lineups stay.');
+    tr.querySelector('.rename')!.addEventListener('click', () => {
+      const cell = tr.querySelector('td.name')!;
+      cell.innerHTML = `<form class="row"><input name="name" value="${esc(u.name)}" maxlength="32" aria-label="Name" required /><button class="btn">Save</button></form>`;
+      const f = cell.querySelector('form')!;
+      f.querySelector('input')!.select();
+      f.addEventListener('keydown', (e) => { if (e.key === 'Escape') void renderUsers(); });
+      f.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        try {
+          await api('PATCH', url, { name: formData(f).name });
+          if (u.name === me!.name) await loadMe();
+          await loadLineups().catch(() => {});
+          await renderUsers();
+        } catch (err) { showError((err as Error).message); }
+      });
+    });
     const sel = tr.querySelector<HTMLSelectElement>('select.role')!;
     sel.addEventListener('change', async () => {
       try { await api('PATCH', url, { role: sel.value }); if (u.name === me!.name) { await loadMe(); await renderUsers(); } }

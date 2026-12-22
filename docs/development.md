@@ -47,7 +47,7 @@ Everything is in `users.json`. Passwords are stored as salted scrypt hashes; app
 
 An app key only works for what the app needs (`/api/capture/*` and `/api/app*`), and the session cookie for everything else. Requests that change something are refused when the browser says they come from another site.
 
-Users can change their name, so everything else points to their id: `authorId` in a lineup, `user` in a session. An invitation is not a user yet: it has a role, a link and a note for admins, and whoever accepts it chooses a name. Older data is brought up to date when the server starts.
+Users can change their name once in 30 days (freely on their first day, and admins can rename anyone at any time), so everything else points to their id: `authorId` in a lineup, `user` in a session. An invitation is not a user yet: it has a role, a link and a note for admins, and whoever accepts it chooses a name. Older data is brought up to date when the server starts.
 
 Without signing in, visitors of a public server don't see who made a lineup. A new user who gets the name of a removed one doesn't get their lineups.
 

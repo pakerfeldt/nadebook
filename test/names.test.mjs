@@ -65,6 +65,52 @@ test('an invitation has no name: whoever accepts it chooses one, and can change 
   } finally { await srv.stop(); }
 }));
 
+test('a name can change once in 30 days, freely on the first day, and by an admin at any time', () => withServer(async () => {}, async (dir, start) => {
+  const file = path.join(dir, 'users.json');
+  const a = await addUser(dir, 'boss', 'admin'), k = await addUser(dir, 'kid', 'contributor');
+  const { srv, call } = await start();
+  try {
+    const join = async (token) => (await call('POST', '/api/auth/invite', { body: { token, password: 'password1' } })).cookies;
+    const boss = await join(a), kid = await join(k);
+    const rename = async (name, as = kid) => (await call('POST', '/api/auth/name', { as, body: { name } })).status;
+    const me = async () => (await call('GET', '/api/auth/me', { as: kid })).body.user;
+    const ago = (days) => new Date(Date.now() - days * 86400e3).toISOString();
+    const set = async (name, change) => {
+      const s = JSON.parse(await readFile(file, 'utf8'));
+      Object.assign(s.users.find((u) => u.name === name), change);
+      await writeFile(file, JSON.stringify(s));
+    };
+    for (const n of ['one', 'two', 'three']) assert.equal(await rename(n), 200);
+    assert.equal((await me()).renameFrom, null);
+
+    await set('three', { created: ago(2) });
+    assert.equal(await rename('four'), 200);
+    assert.equal(await rename('five'), 400);
+    assert.equal(await rename('FOUR'), 200, 'only upper and lower case');
+    const days = (Date.parse((await me()).renameFrom) - Date.now()) / 86400e3;
+    assert.ok(days > 29.9 && days <= 30, days);
+    await set('FOUR', { renamed: ago(29) });
+    assert.equal(await rename('five'), 400);
+    await set('FOUR', { renamed: ago(31) });
+    assert.equal(await rename('five'), 200);
+
+    const { users } = (await call('GET', '/api/users', { as: boss })).body;
+    const url = `/api/users/${users.find((u) => u.name === 'five').id}`;
+    const patch = async (body, as = boss) => (await call('PATCH', url, { as, body })).status;
+    assert.equal(await patch({ name: 'six' }, kid), 403);
+    assert.equal(await patch({ name: 'BOSS' }), 400);
+    assert.equal(await patch({ name: '<b>' }), 400);
+    assert.equal(await patch({ name: 'six' }), 200);
+    assert.deepEqual([(await me()).name, (await me()).role], ['six', 'contributor']);
+    await set('six', { created: ago(0) });
+    assert.equal(await rename('five'), 400, 'not back again, even on the first day');
+    assert.equal(await patch({ role: 'publisher' }), 200);
+    assert.deepEqual([(await me()).name, (await me()).role], ['six', 'publisher']);
+    await set('boss', { created: ago(9) });
+    for (const n of ['chief', 'boss']) assert.equal(await rename(n, boss), 200, 'an admin');
+  } finally { await srv.stop(); }
+}));
+
 test('data from before: sessions, links, keys and lineups go on working', () => withServer(async (dir) => {
   const salted = (t) => ({ salt: 'ab', hash: createHash('sha256').update(`ab${t}`).digest('hex') });
   const later = '2099-01-01T00:00:00.000Z';

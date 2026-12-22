@@ -349,6 +349,11 @@ table.users th { text-align: left; font-size: 12px; color: var(--muted); font-we
 table.users td { padding: 8px; border-top: 1px solid var(--line); vertical-align: middle; }
 table.users td.actions { text-align: right; white-space: nowrap; }
 table.users select { padding: 5px 8px; }
+.btn:disabled { opacity: .45; cursor: default; }
+table.users .name form { flex-wrap: nowrap; }
+table.users .name input { width: 110px; min-width: 0; padding: 5px 8px; }
+table.users .name .btn { padding: 5px 10px; }
+form.rename .small { margin-top: 6px; }
 
 .review-bar {
   display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 10px;

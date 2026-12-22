@@ -107,6 +107,10 @@ pub fn in_seconds(s: i64) -> String {
 pub fn now_ms() -> i64 {
     jiff::Timestamp::now().as_millisecond()
 }
+/// A time in milliseconds since 1970, written the same way.
+pub fn date(ms: i64) -> String {
+    format!("{:.3}", jiff::Timestamp::from_millisecond(ms).unwrap_or_default())
+}
 /// Milliseconds since 1970, or None when it isn't a date.
 pub fn date_ms(s: &str) -> Option<i64> {
     s.parse::<jiff::Timestamp>().ok().map(|t| t.as_millisecond())

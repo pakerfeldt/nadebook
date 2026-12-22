@@ -79,6 +79,7 @@ function Save-Shot([string]$path) {
 # oldest is dropped at 20. So two run at a time, and the throw is always in one of at least 10 seconds.
 $script:recs = @()          # being recorded: @{ lineup; r; file; stopAt; drop }
 $script:recNo = 0
+$script:doneShown = $null   # the countdown as last drawn
 $script:canFilm = $false
 $script:filmError = ''      # said once, not after every F5
 $REC_MAX = 20               # seconds before the throw, at most
@@ -854,12 +855,28 @@ function New-Lineup {
     title = "New lineup $((Get-Date).ToString('HH:mm'))"
     from = $null; angle = $null; setpos = $null
     position = $false; aim = $false; result = $false; to = $null; throwCmd = $null
-    saved = $false; n = 0; click = $null; clip = $null; airTime = $null; feet = $null; styleByHand = $false; filmFrom = $null
+    saved = $false; n = 0; click = $null; clip = $null; airTime = $null; feet = $null; styleByHand = $false; filmFrom = $null; landedAt = $null
     style = 'regular'      # once another lineup is being recorded; $state.style until then
     thrown = $false        # in the air or landed
     unsent = New-Object System.Collections.Generic.HashSet[string]
   }
   return $state.cur
+}
+
+# A saved lineup stays in the window for as long as a smoke lasts, for F7 and F8. Then the next one can start.
+$SMOKE_SECONDS = 20
+function Done-Left($c) { if ($c -and $c.saved -and $c.landedAt) { [int][Math]::Max(0, [Math]::Ceiling($SMOKE_SECONDS - ((Get-Date) - $c.landedAt).TotalSeconds)) } else { $null } }
+function Done-Tick {
+  $c = $state.cur; $left = Done-Left $c
+  if ($left -eq $script:doneShown) { return }
+  $script:doneShown = $left
+  if ($left -eq 0) {
+    $c.style = $state.style
+    $state.cur = $null; $state.style = 'regular'; $script:doneShown = $null
+    Say 'Ready for the next lineup.'
+    Write-Status
+  }
+  Update-Ui
 }
 
 # Puts the lineup (or an update to it) in the outbox: a complete folder is moved into ready\ in one step,
@@ -1080,6 +1097,7 @@ function On-Line([string]$line) {
       $c.to = [ordered]@{ x = [int]$spot[4]; y = [int]$spot[5]; z = [int]$spot[6] }
       # When the lineup was recorded: this throw. Later updates (F7, F8) keep it.
       $c.captured = (Get-Date).ToString('o')
+      $c.landedAt = Get-Date
       Publish $c
       Say 'Saved.'
     }
@@ -1805,11 +1823,13 @@ function Update-Ui {
     $s.hint.Text = $d.hint
     if ($i -eq 1 -and $c -and $c.missedAim -and -not $c.aim) { $s.hint.Text = 'Not saved: press F6, then throw again' }
   }
-  $ui.msg.Text = $state.message
+  $left = Done-Left $c
+  $ui.msg.Text = if ($left) { "$($state.message) Starts over in $left s." } else { $state.message }
   $idle.Visible = (-not $script:capOn) -and -not $setup.Visible -and -not $script:details
   $det.Visible = $script:details
   if ($script:details) { $det.BringToFront() }
-  $upOpen.Visible = [bool]$script:lastUp -and $script:capOn -and -not $setup.Visible
+  # Only for the lineup in the window: gone when its time is up, also when the upload is done later.
+  $upOpen.Visible = $script:lastUp -and $c -and $script:lastUp.appId -eq $c.id -and $script:capOn -and -not $setup.Visible
   $upDel.Visible = $upOpen.Visible
   if ($idle.Visible) {
     $starting = ((Get-Date) - $script:cs2Starting).TotalSeconds -lt 60
@@ -2003,6 +2023,7 @@ $timer.Add_Tick({
     if ($script:srv.state -ne 'setup' -and $script:needAsk) { $script:needAsk = $false; Check-Cs2; if (-not $script:cs2Root) { [void](Ask-Cs2) } }
   }
   Poll-Log
+  Done-Tick
   $timer.Start()
 })
 

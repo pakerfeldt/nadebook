@@ -350,13 +350,43 @@ function detailHtml(map: MapInfo, l: Lineup) {
         ${l.approx ? '<b class="approx-badge" title="Placed by hand. Re-capture with getpos for exact spots.">approx position</b>' : ''}
       </div>
       <p class="meta">${esc(NADE_LABEL[l.type] ?? l.type)}${l.captured ? `, recorded ${recordedDate(l.captured)}` : ''}${l.game?.version ? `, CS2 ${esc(l.game.version)}` : ''}</p>
+      <div class="media" data-files="${esc(JSON.stringify([l.images, l.clip]))}">
       ${aimBoxHtml(l, shot('aim', 'Aim'))}
       <div class="shot-row">
         ${shot('position', 'Stand here')}
         ${l.images.result ? shot('result', 'Result') : side}
       </div>
       ${l.images.result ? side : ''}
+      </div>
     </div>`;
+}
+
+/** While a lineup is being edited the page is left alone, but its video and result picture often come just then. */
+function showNewMedia() {
+  const r = parseRoute();
+  const old = app.querySelector<HTMLElement>('.media');
+  if (r.view !== 'map' || !r.lineup || !old) return;
+  const t = document.createElement('template');
+  t.innerHTML = detailHtml(r.map, r.lineup);
+  const now = t.content.querySelector<HTMLElement>('.media')!;
+  if (now.dataset.files === old.dataset.files) return;
+  old.replaceWith(now);
+  bindShots();
+  bindCopy(now);
+}
+
+/** A click on a picture shows it large. */
+function bindShots() {
+  const lightbox = app.querySelector<HTMLDivElement>('.lightbox')!;
+  app.querySelectorAll<HTMLImageElement>('.shot img').forEach((img) =>
+    img.addEventListener('click', () => {
+      lightbox.querySelector('img')!.src = img.src;
+      const zoom = lightbox.querySelector<HTMLElement>('.aim-zoom')!;
+      zoom.hidden = !img.closest('.shot.aim');
+      zoom.style.backgroundImage = `url('${img.src}')`;
+      lightbox.hidden = false;
+    }),
+  );
 }
 
 function bindMap(map: MapInfo, f: Filter) {
@@ -378,15 +408,7 @@ function bindMap(map: MapInfo, f: Filter) {
     }),
   );
 
-  app.querySelectorAll<HTMLImageElement>('.shot img').forEach((img) =>
-    img.addEventListener('click', () => {
-      lightbox.querySelector('img')!.src = img.src;
-      const zoom = lightbox.querySelector<HTMLElement>('.aim-zoom')!;
-      zoom.hidden = !img.closest('.shot.aim');
-      zoom.style.backgroundImage = `url('${img.src}')`;
-      lightbox.hidden = false;
-    }),
-  );
+  bindShots();
   lightbox.addEventListener('click', () => { if (!lightbox.classList.contains('clip')) lightbox.hidden = true; });
 
   bindCopy(app);
@@ -551,7 +573,8 @@ function startLiveUpdates() {
     try { if (await refreshLineups()) pending = true; } catch { /* server restarting */ }
     if (!pending) return;
     const lb = app.querySelector<HTMLDivElement>('.lightbox');
-    if (editingId || clipIsOpen() || document.querySelector('.modal-back') || (lb && !lb.hidden)) return;
+    if (clipIsOpen() || document.querySelector('.modal-back') || (lb && !lb.hidden)) return;
+    if (editingId) return showNewMedia(); // still pending: the rest follows after the form
     // Pages with forms are left alone; the review queue and the maps refresh.
     const v = parseRoute().view;
     if (v !== 'home' && v !== 'map' && v !== 'review') return;

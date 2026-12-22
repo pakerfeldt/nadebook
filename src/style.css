@@ -197,6 +197,7 @@ code { font-family: ui-monospace, 'JetBrains Mono', Consolas, monospace; font-si
   aspect-ratio: 16 / 9; display: grid; place-items: center; border-radius: 8px;
   border: 1px dashed var(--line); color: var(--muted); font-size: 13px;
 }
+.media { display: contents; }
 .shot-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: start; }
 .detail-side { display: grid; gap: 12px; align-content: start; }
 

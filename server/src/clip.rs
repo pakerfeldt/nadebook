@@ -4,7 +4,7 @@ use crate::js::{Fail, refuse};
 
 pub const FILE: &str = "clip.mp4";
 pub const MAX_BYTES: usize = 60 << 20;
-/// The program stops after 30 seconds without a throw, plus the second after it.
+/// The program gives up after 20 seconds without a throw (30 before v24), and stops a second after one.
 const MAX_SECONDS: f64 = 35.0;
 
 /// The boxes an MP4 (or a box in it) is made of: name and content. None when the sizes don't add up.

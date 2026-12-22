@@ -36,7 +36,7 @@ A lineup book for Counter-Strike 2 that you host yourself. Record grenades in th
 | F9 | Cancel. |
 | F10 | Throw the last grenade again. |
 
-Only F6 and the throw are required. After F5, F6 and F7, stand still for half a second while the picture is taken. Without F5 there is no video.
+Only F6 and the throw are required. After F5, F6 and F7, stand still for half a second while the picture is taken. Without F5, or when more than 20 seconds pass before the throw, there is no video.
 
 Type `nade_capture_off` when you're done.
 
@@ -87,7 +87,7 @@ Prefer Docker Compose? Start from [docker-compose.example.yml](docker-compose.ex
 
 Behind a reverse proxy or a Cloudflare tunnel? See [more settings](docs/settings.md).
 
-Everything is stored in `/data`. Back up that folder. A lineup with a video takes about 10 MB, so 100 of them take about 1 GB. Deleted lineups stay in `/data/trash` for 30 days.
+Everything is stored in `/data`. Back up that folder. A lineup with a video takes about 15 MB, so 100 of them take about 1.5 GB. Deleted lineups stay in `/data/trash` for 30 days.
 
 ### Roles
 

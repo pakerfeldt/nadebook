@@ -78,7 +78,7 @@ function Save-Shot([string]$path) {
 $script:recs = @()          # being recorded: @{ lineup; r; file; stopAt; drop }
 $script:canFilm = $false
 $script:filmError = ''      # said once, not after every F5
-$REC_MAX = 30               # seconds without a throw
+$REC_MAX = 20               # seconds without a throw
 
 function Load-Recorder {
   Get-ChildItem (Join-Path $root 'clip') -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
@@ -125,7 +125,7 @@ function Rec-Tick {
   foreach ($x in @($script:recs)) {
     if (-not $x.r.Finished) {
       if ($x.stopAt) { if ($now -ge $x.stopAt) { Stop-Rec $x $false } }
-      elseif (-not $x.drop -and ($now - $x.at).TotalSeconds -ge $REC_MAX) { Stop-Rec $x $true; Say "No video: over $REC_MAX seconds." }
+      elseif (-not $x.drop -and ($now - $x.at).TotalSeconds -ge $REC_MAX) { Stop-Rec $x $true; Say "No video: over $REC_MAX seconds. F5 starts over." }
       continue
     }
     $script:recs = @($script:recs | Where-Object { -not [object]::ReferenceEquals($_, $x) })

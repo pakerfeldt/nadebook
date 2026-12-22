@@ -1,7 +1,7 @@
 //! Capture API: the capture program on a player's PC sends its finished lineups here.
 //!
 //! Every request carries "Authorization: Bearer <app key>". A user makes app keys on the site (see users.rs).
-//! Their name is stamped on every lineup they send, and only they can update it from the game afterwards. A
+//! Their name and id are stamped on every lineup they send, and only they can update it from the game afterwards. A
 //! contributor's new lineups are suggestions (status "pending") until an admin or publisher approves them on
 //! the site; so are later updates to an approved one.
 //!
@@ -133,6 +133,7 @@ fn import(user: &User, msg: &Value) -> Result<Value, Fail> {
     }
     let mut out = from_game.clone();
     out.insert("author".into(), json!(user.name));
+    out.insert("authorId".into(), json!(user.id));
     let mut last = lock(&FROM_GAME);
     if let Some(old) = &existing {
         // Review state and dates stay as they are.

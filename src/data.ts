@@ -65,6 +65,8 @@ export interface LineupFile {
   notes?: string;
   /** Who submitted it. */
   author?: string;
+  /** Recorded by whoever is signed in. */
+  mine?: boolean;
   /** "pending": a contributor's suggestion, not shown to everyone until an admin or publisher approves it. */
   status?: 'pending';
   created?: string;

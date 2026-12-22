@@ -5,31 +5,42 @@
 //!   publisher    new lineups go live at once; reviews suggestions
 //!   contributor  new lineups are suggestions until an admin or publisher approves them
 //!
+//! Names can change, so everything else points to a user's id (lineups: "authorId").
+//!
 //! Stored in <data>/users.json (readable only by the server's user):
 //!   - passwords: scrypt with a random 16-byte salt per password ("scrypt:N:r:p:<salt>:<hash>"); never the password
 //!   - app keys for the capture program, sign-up links and sessions: long random tokens, stored only as
 //!     SHA-256 of a random 16-byte salt (kept next to it) plus the token
 //!
-//! A new user gets a one-time sign-up link (valid 7 days) where they choose their own password. The same
-//! kind of link resets a forgotten password. Signing in sets an HttpOnly session cookie (30 days).
+//! Someone new gets an invitation: a role and a one-time sign-up link (valid 7 days), where they choose their
+//! own name and password. The same kind of link resets a forgotten password. With NADEBOOK_STEAM=invited, a Steam account can take the
+//! password's place, or be added to it (see steam.rs). Signing in sets an HttpOnly session cookie (30 days).
 //!
 //! API (JSON):
 //!   POST   /api/auth/login              { name, password }      sign in
 //!   POST   /api/auth/logout
-//!   GET    /api/auth/me                 { user: { name, role, hasPassword, guideSeen } | null }
+//!   GET    /api/auth/me                 { user: { name, role, hasPassword, hasSteam, guideSeen } | null, steam }
 //!   POST   /api/auth/guide-seen                                 don't show the getting-started banner again
-//!   POST   /api/auth/invite/check       { token }               whose sign-up link this is: { name, hasPassword }
-//!   POST   /api/auth/invite             { token, password }     choose a password (signs in)
+//!   POST   /api/auth/invite/check       { token }               what this sign-up link is for: { name, reset }.
+//!                                       An invitation has a name when one was suggested
+//!   POST   /api/auth/invite             { token, name, password }   sign up, or choose a new password (signs in)
+//!   POST   /api/auth/name               { name }                change your name
 //!   POST   /api/auth/password           { current, password, deleteKeys }   change your password
+//!   POST   /api/auth/steam              {} | { token } | { connect: true, password }   go to Steam: { url }.
+//!                                       To sign in, to accept a sign-up link, or to add Steam to your account
+//!   GET    /api/auth/steam/return                               back from Steam: sends the browser on
+//!   DELETE /api/auth/steam                                      no longer sign in through Steam
 //!   GET    /api/auth/keys                                       your app keys (never the keys themselves)
 //!   POST   /api/auth/keys                                       a new app key: { id, key } (shown once)
 //!   DELETE /api/auth/keys/<id>
-//!   GET    /api/users                                           admin: everyone
-//!   POST   /api/users                   { name, role }          admin: new user, returns { name, token }
-//!   PATCH  /api/users/<name>            { role }                admin
-//!   POST   /api/users/<name>/link                               admin: a new sign-up link (password reset)
-//!   DELETE /api/users/<name>                                    admin
-use crate::{config::{self, PATHS, Proxy}, http::{Req, Res}, js::{self, Fail, Slots, lock, refuse}};
+//!   GET    /api/users                                           admin: { users, invites }
+//!   PATCH  /api/users/<id>              { role }                admin
+//!   POST   /api/users/<id>/link                                 admin: a new sign-up link (password reset)
+//!   DELETE /api/users/<id>                                      admin
+//!   POST   /api/invites                 { role, note }          admin: a new invitation: { id, token }
+//!   POST   /api/invites/<id>/link                               admin: a new link for it
+//!   DELETE /api/invites/<id>                                    admin
+use crate::{config::{self, PATHS, Proxy}, http::{Req, Res}, js::{self, Fail, Slots, lock, refuse}, steam::{self, Want}};
 use base64::{Engine, prelude::{BASE64_STANDARD, BASE64_URL_SAFE_NO_PAD}};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -87,10 +98,15 @@ pub struct Key {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct User {
+    #[serde(default)]
+    pub id: String,
     pub name: String,
     pub role: String,
     #[serde(default)]
     pub password: Option<String>,
+    /// SteamID, when they can sign in through Steam.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    steam: Option<String>,
     #[serde(default)]
     pub link: Option<Link>,
     #[serde(default)]
@@ -110,14 +126,59 @@ pub struct User {
 struct Session {
     #[serde(flatten)]
     token: Salted,
-    name: String,
+    /// Whose: an id.
+    #[serde(default)]
+    user: String,
+    /// The same, before there were ids.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
     expires: String,
+}
+
+/// For someone who isn't a user yet.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Invite {
+    id: String,
+    pub role: String,
+    /// The name filled in on the sign-up page. They can change it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Who it is for, to the admins.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    note: Option<String>,
+    link: Option<Link>,
+    #[serde(default)]
+    created: Option<String>,
+}
+impl Invite {
+    pub fn set_link(&mut self) -> String {
+        let (link, token) = Link::new();
+        self.link = Some(link);
+        token
+    }
+    fn is_for(&self, name: &str) -> bool {
+        self.name.as_ref().is_some_and(|n| same_name(n) == same_name(name))
+    }
+    pub fn label(&self) -> &str {
+        self.note.as_deref().or(self.name.as_deref()).unwrap_or("someone")
+    }
+}
+impl Link {
+    fn new() -> (Link, String) {
+        let token = new_token();
+        (Link { token: Salted::new(&token), expires: in_days(LINK_DAYS) }, token)
+    }
+    pub fn works(&self) -> bool {
+        in_future(&self.expires)
+    }
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Store {
     #[serde(default)]
     pub users: Vec<User>,
+    #[serde(default)]
+    pub invites: Vec<Invite>,
     #[serde(default)]
     sessions: Vec<Session>,
     #[serde(flatten)]
@@ -126,26 +187,58 @@ pub struct Store {
 
 impl User {
     fn new(name: String, role: &str) -> User {
-        User { name, role: role.into(), password: None, link: None, keys: vec![], created: Some(js::now()), guide_seen: None, devices: vec![], other: Map::new() }
+        User { id: hex(&random::<8>()), name, role: role.into(), password: None, steam: None, link: None, keys: vec![], created: Some(js::now()), guide_seen: None, devices: vec![], other: Map::new() }
     }
     fn has_password(&self) -> bool {
         self.password.as_ref().is_some_and(|p| !p.is_empty())
     }
+    /// Has accepted a sign-up link, with a password or Steam.
+    pub fn can_sign_in(&self) -> bool {
+        self.has_password() || self.steam.is_some()
+    }
     fn public(&self) -> Value {
-        json!({ "name": self.name, "role": self.role, "hasPassword": self.has_password(), "guideSeen": js::truthy(self.guide_seen.as_ref()) })
+        json!({ "name": self.name, "role": self.role, "hasPassword": self.has_password(), "hasSteam": self.steam.is_some(), "guideSeen": js::truthy(self.guide_seen.as_ref()) })
     }
     fn knows_device(&self, device: &str) -> bool {
         self.devices.iter().any(|d| d.is(device))
     }
     /// A new one-time sign-up link for this user (replaces any earlier one). Returns the token.
     pub fn set_link(&mut self) -> String {
-        let token = new_token();
-        self.link = Some(Link { token: Salted::new(&token), expires: in_days(LINK_DAYS) });
+        let (link, token) = Link::new();
+        self.link = Some(link);
         token
     }
 }
 
 impl Store {
+    pub fn by_id(&self, id: &str) -> Option<&User> {
+        self.users.iter().find(|u| u.id == id)
+    }
+    fn by_id_mut(&mut self, id: &str) -> Option<&mut User> {
+        self.users.iter_mut().find(|u| u.id == id)
+    }
+    pub fn invite_for(&mut self, name: &str) -> Option<&mut Invite> {
+        self.invites.iter_mut().find(|i| i.is_for(name))
+    }
+    pub fn remove_invite(&mut self, name: &str) -> bool {
+        let before = self.invites.len();
+        self.invites.retain(|i| !i.is_for(name));
+        self.invites.len() < before
+    }
+    /// Brings a store from before there were ids and invitations up to date. The same every time, until it is saved.
+    fn migrate(&mut self) {
+        for u in self.users.iter_mut().filter(|u| u.id.is_empty()) {
+            u.id = sha256(&format!("user:{}:{}", u.name, u.created.as_deref().unwrap_or("")))[..16].into();
+        }
+        for x in &mut self.sessions {
+            if let Some(name) = x.name.take() {
+                x.user = self.users.iter().find(|u| u.name == name).map(|u| u.id.clone()).unwrap_or_default();
+            }
+        }
+        let (users, new): (Vec<_>, Vec<_>) = self.users.drain(..).partition(|u| u.can_sign_in() || !u.keys.is_empty());
+        self.users = users;
+        self.invites.extend(new.into_iter().map(|u| Invite { id: u.id, role: u.role, name: Some(u.name), note: None, link: u.link, created: u.created }));
+    }
     pub fn find(&self, name: &str) -> Option<&User> {
         let n = same_name(name);
         self.users.iter().find(|u| same_name(&u.name) == n)
@@ -154,15 +247,15 @@ impl Store {
         let n = same_name(name);
         self.users.iter_mut().find(|u| same_name(&u.name) == n)
     }
-    pub fn is_last_admin(&self, name: &str) -> bool {
+    pub fn is_last_admin(&self, id: &str) -> bool {
         let mut admins = self.users.iter().filter(|u| u.role == "admin");
-        admins.next().is_some_and(|u| u.name == name) && admins.next().is_none()
+        admins.next().is_some_and(|u| u.id == id) && admins.next().is_none()
     }
 }
 
 // ---------- tokens and passwords ----------
 
-fn random<const N: usize>() -> [u8; N] {
+pub fn random<const N: usize>() -> [u8; N] {
     let mut b = [0; N];
     getrandom::fill(&mut b).expect("the system's random numbers");
     b
@@ -316,7 +409,9 @@ fn refresh(cached: &mut Cached) -> Result<Option<Arc<Store>>, Fail> {
         let _ = t;
         return Ok(Some(s.clone()));
     }
-    let s = Arc::new(serde_json::from_slice::<Store>(&fs::read(&PATHS.users)?)?);
+    let mut s = serde_json::from_slice::<Store>(&fs::read(&PATHS.users)?)?;
+    s.migrate();
+    let s = Arc::new(s);
     *cached = Some((s.clone(), time));
     Ok(Some(s))
 }
@@ -331,7 +426,7 @@ fn refresh_or_create(cached: &mut Cached) -> Result<Arc<Store>, Fail> {
 
 fn write(cached: &mut Cached, mut s: Store) -> Result<Arc<Store>, Fail> {
     let Store { users, sessions, .. } = &mut s;
-    sessions.retain(|x| in_future(&x.expires) && users.iter().any(|u| u.name == x.name));
+    sessions.retain(|x| in_future(&x.expires) && users.iter().any(|u| u.id == x.user));
     let tmp = PATHS.users.with_extension("json.tmp");
     let _ = fs::remove_file(&tmp); // so the new one gets the right permissions
     let mut f = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
@@ -363,23 +458,85 @@ pub fn update<T>(f: impl FnOnce(&mut Store) -> Result<T, Fail>) -> Result<T, Fai
     Ok(result)
 }
 
-/// A new user with a sign-up link: (name, token).
-pub fn create_user(name: &str, role: &str) -> Result<(String, String), Fail> {
-    let n = valid_name(name).ok_or_else(|| refuse(400, "A name is 1 to 32 letters, digits, spaces, dots, dashes or underscores."))?;
+const TAKEN: &str = "Someone here already has that name.";
+fn good_name(name: &str) -> Result<String, Fail> {
+    valid_name(name).ok_or_else(|| refuse(400, "A name is 1 to 32 letters, digits, spaces, dots, dashes or underscores."))
+}
+
+/// A new invitation: (its id, the link's token).
+pub fn invite(role: &str, name: Option<&str>, note: &str) -> Result<(String, String), Fail> {
+    let name = name.map(good_name).transpose()?;
     if !ROLES.contains(&role) {
         return Err(refuse(400, format!("The role must be one of: {}.", ROLES.join(", "))));
     }
+    let note = Some(js::cut(js::trim(note), 60)).filter(|n| !n.is_empty());
     update(|s| {
-        if s.find(&n).is_some() {
-            return Err(refuse(400, format!("There is already a user called \"{n}\".")));
+        if let Some(n) = name.as_ref().filter(|n| s.find(n).is_some() || s.invites.iter().any(|i| i.is_for(n))) {
+            return Err(refuse(400, format!("There is already a user or an invitation called \"{n}\".")));
         }
-        // Lineups of someone who had this name before, and was removed, are not theirs.
-        crate::lineups::disown(&n)?;
-        let mut u = User::new(n.clone(), role);
-        let token = u.set_link();
-        s.users.push(u);
-        Ok((n, token))
+        let mut i = Invite { id: hex(&random::<8>()), role: role.into(), name, note, link: None, created: Some(js::now()) };
+        let token = i.set_link();
+        let id = i.id.clone();
+        s.invites.push(i);
+        Ok((id, token))
     })
+}
+
+/// How someone will sign in from now on.
+enum Way {
+    /// With the name they chose, if they did.
+    Password(String, Option<String>),
+    /// With their name there, if we know it.
+    Steam(String, Option<String>),
+}
+
+const EXPIRED: &str = "This link has expired or was already used. Ask an admin for a new one.";
+
+/// Someone accepts a sign-up link: a new user from an invitation, or an old one starting over. The user, and
+/// whether they are new.
+fn accept(is_link: impl Fn(&Link) -> bool, way: Way) -> Result<(User, bool), Fail> {
+    let fits = |l: &Option<Link>| l.as_ref().is_some_and(|l| l.works() && is_link(l));
+    update(|now| {
+        if let Way::Steam(id, _) = &way {
+            // One Steam account is one user. (Starting over with the same one is fine.)
+            if now.users.iter().any(|u| u.steam.as_ref() == Some(id) && !fits(&u.link)) {
+                return Err(refuse(409, "That Steam account belongs to another user here."));
+            }
+        }
+        // For a reset, this is now the only way in: whoever got in before must not get in any other way.
+        if let Some(u) = now.users.iter_mut().find(|u| fits(&u.link)) {
+            u.keys.clear();
+            u.devices.clear();
+            u.link = None;
+            (u.password, u.steam) = match way { Way::Password(p, _) => (Some(p), None), Way::Steam(id, _) => (None, Some(id)) };
+            let u = u.clone();
+            now.sessions.retain(|x| x.user != u.id);
+            return Ok((u, false));
+        }
+        let at = now.invites.iter().position(|i| fits(&i.link)).ok_or_else(|| refuse(404, EXPIRED))?; // still there: a link works once
+        let i = now.invites.remove(at);
+        let u = match way {
+            Way::Password(p, name) => {
+                let name = good_name(name.or(i.name).as_deref().unwrap_or(""))?;
+                if now.find(&name).is_some() {
+                    return Err(refuse(400, TAKEN));
+                }
+                User { password: Some(p), ..User::new(name, &i.role) }
+            }
+            // They can change it right after.
+            Way::Steam(id, name) => User { steam: Some(id), ..User::new(free_name(now, &i.name.or(name).unwrap_or_default()), &i.role) },
+        };
+        now.users.push(u.clone());
+        Ok((u, true))
+    })
+}
+
+/// A name nobody has yet, close to this one. Steam names can be anything.
+fn free_name(s: &Store, like: &str) -> String {
+    let kept: String = like.nfc().map(|c| if valid_name(&format!("x{c}x")).is_some() { c } else { ' ' }).collect();
+    let short: String = kept.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(28).collect();
+    let base = valid_name(&short).unwrap_or_else(|| "Player".into());
+    (1..).map(|n| if n == 1 { base.clone() } else { format!("{base} {n}") }).find(|n| s.find(n).is_none()).expect("some number is free")
 }
 
 // ---------- who is asking ----------
@@ -394,7 +551,7 @@ pub fn identify(req: &Req) -> Result<Option<User>, Fail> {
     let Some(token) = req.cookie(cookie_name(req)) else { return Ok(None) };
     let s = load()?;
     let session = s.sessions.iter().find(|x| x.token.is(&token) && in_future(&x.expires));
-    Ok(session.and_then(|x| s.find(&x.name)).cloned())
+    Ok(session.and_then(|x| s.by_id(&x.user)).cloned())
 }
 
 /// The user behind an app key, if any. Only for what the capture program needs: a key lies on a gaming PC, so
@@ -410,10 +567,10 @@ pub fn by_key(req: &Req) -> Result<Option<User>, Fail> {
         // Only bookkeeping: when it can't be saved, the request goes on.
         let used = k.last_used.as_deref().and_then(js::date_ms);
         if used.is_none_or(|t| js::now_ms() - t > 3_600_000) {
-            let (name, id) = (u.name.clone(), k.id.clone());
+            let (user, id) = (u.id.clone(), k.id.clone());
             std::thread::spawn(move || {
                 let saved = update(|now| {
-                    if let Some(mine) = now.find_mut(&name).and_then(|u| u.keys.iter_mut().find(|k| k.id == id)) {
+                    if let Some(mine) = now.by_id_mut(&user).and_then(|u| u.keys.iter_mut().find(|k| k.id == id)) {
                         mine.last_used = Some(js::now());
                     }
                     Ok(())
@@ -430,21 +587,20 @@ pub fn by_key(req: &Req) -> Result<Option<User>, Fail> {
 
 /// Signs in: the cookies to set. Also marks this browser as one the user has signed in from (a second,
 /// long-lived cookie): it keeps working when someone else uses up the attempts for their name.
-fn start_session(req: &Req, name: &str) -> Result<[String; 2], Fail> {
+fn start_session(req: &Req, user: &str) -> Result<[String; 2], Fail> {
     let token = new_token();
     let device = update(|s| {
         let device = req.cookie(DEVICE_COOKIE).filter(|d| s.users.iter().any(|u| u.knows_device(d))).unwrap_or_else(new_token);
-        let u = s.find_mut(name).ok_or_else(|| refuse(401, "Sign in first."))?;
+        let u = s.by_id_mut(user).ok_or_else(|| refuse(401, "Sign in first."))?;
         if !u.knows_device(&device) {
             u.devices.push(Salted::new(&device));
             let extra = u.devices.len().saturating_sub(20);
             u.devices.drain(..extra);
         }
-        let name = u.name.clone();
-        s.sessions.push(Session { token: Salted::new(&token), name: name.clone(), expires: in_days(SESSION_DAYS) });
+        s.sessions.push(Session { token: Salted::new(&token), user: user.into(), name: None, expires: in_days(SESSION_DAYS) });
         // The oldest make way.
-        let mut extra = s.sessions.iter().filter(|x| x.name == name).count().saturating_sub(MAX_SESSIONS);
-        s.sessions.retain(|x| x.name != name || extra == 0 || { extra -= 1; false });
+        let mut extra = s.sessions.iter().filter(|x| x.user == user).count().saturating_sub(MAX_SESSIONS);
+        s.sessions.retain(|x| x.user != user || extra == 0 || { extra -= 1; false });
         Ok(device)
     })?;
     let secure = if req.https() { "; Secure" } else { "" };
@@ -535,7 +691,7 @@ fn client_ip(req: &Req) -> String {
 
 pub fn handle(req: &Req) -> Result<Option<Res>, Fail> {
     let p = req.path();
-    if !p.starts_with("/api/auth/") && p != "/api/users" && !p.starts_with("/api/users/") {
+    if !p.starts_with("/api/auth/") && !["/api/users", "/api/invites"].iter().any(|a| p.strip_prefix(a).is_some_and(|r| r.is_empty() || r.starts_with('/'))) {
         return Ok(None);
     }
     answer(req, p).map(Some)
@@ -558,7 +714,7 @@ fn answer(req: &Req, p: &str) -> Result<Res, Fail> {
             let u = s.find(&name);
             let known = u.filter(|u| req.cookie(DEVICE_COOKIE).is_some_and(|d| u.knows_device(&d)));
             let tried = attempt(match known {
-                Some(u) => vec![format!("device:{}", u.name)],
+                Some(u) => vec![format!("device:{}", u.id)],
                 None => vec![format!("ip:{ip}"), format!("name:{n}@{ip}"), format!("anyip:{n}")],
             })?;
             // Without such a user, check something anyway: the time it takes must not tell who exists.
@@ -566,7 +722,7 @@ fn answer(req: &Req, p: &str) -> Result<Res, Fail> {
             let right = check_password(&js::text(data.get("password")), stored.unwrap_or_else(|| nobody()));
             let Some(u) = u.filter(|_| right && stored.is_some()) else { return Err(wrong(401, "Wrong name or password.")) };
             tried.undo();
-            let [a, b] = start_session(req, &u.name)?;
+            let [a, b] = start_session(req, &u.id)?;
             log(format!("[users] {} signed in", u.name));
             return Ok(Res::json(200, json!({ "user": u.public() })).with("set-cookie", a).with("set-cookie", b));
         }
@@ -577,37 +733,54 @@ fn answer(req: &Req, p: &str) -> Result<Res, Fail> {
             }
             return Ok(Res::json(200, json!({ "ok": true })).with("set-cookie", format!("{name}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0{}", if req.https() { "; Secure" } else { "" })));
         }
-        ("GET", "/api/auth/me") => return Ok(Res::json(200, json!({ "user": me.map(|u| u.public()) }))),
+        ("GET", "/api/auth/me") => return Ok(Res::json(200, json!({ "user": me.map(|u| u.public()), "steam": config::steam() }))),
 
         // --- sign-up links ---
         ("POST", "/api/auth/invite" | "/api/auth/invite/check") => {
             let tried = attempt(vec![format!("link:{}", client_ip(req))])?;
             let data = req.json()?; // the token is never in an address: those end up in logs
             let token = js::text(data.get("token"));
-            let usable = |u: &User| u.link.as_ref().is_some_and(|l| l.token.is(&token) && in_future(&l.expires));
-            const EXPIRED: &str = "This link has expired or was already used. Ask an admin for a new one.";
-            let Some(u) = s.users.iter().find(|u| usable(u)) else { return Err(wrong(404, EXPIRED)) };
+            let is_link = |l: &Link| l.token.is(&token);
+            let Some((name, reset)) = linked(&s, is_link) else { return Err(wrong(404, EXPIRED)) };
             tried.undo();
             if p.ends_with("/check") {
-                return Ok(Res::json(200, json!({ "name": u.name, "hasPassword": u.has_password() })));
+                return Ok(Res::json(200, json!({ "name": name, "reset": reset })));
             }
             let password = hash_password(good_password(data.get("password"))?);
-            let user = update(|now| {
-                let mine = now.users.iter_mut().find(|u| usable(u)).ok_or_else(|| refuse(404, EXPIRED))?; // still there: a link works once
-                if mine.has_password() {
-                    mine.keys.clear(); // a reset: whoever got in before must not get in with a key either
-                }
-                mine.password = Some(password);
-                mine.link = None;
-                mine.devices.clear();
-                let mine = mine.clone();
-                now.sessions.retain(|x| x.name != mine.name); // a reset signs out everywhere else
-                Ok(mine)
-            })?;
-            let [a, b] = start_session(req, &user.name)?;
-            log(format!("[users] {} set a password", user.name));
+            let chosen = data.get("name").filter(|_| !reset).map(|n| js::text(Some(n)));
+            let (user, new) = accept(is_link, Way::Password(password, chosen))?;
+            let [a, b] = start_session(req, &user.id)?;
+            log(format!("[users] {} {}", user.name, if new { "signed up" } else { "set a password" }));
             return Ok(Res::json(200, json!({ "user": user.public() })).with("set-cookie", a).with("set-cookie", b));
         }
+
+        // --- Steam ---
+        ("POST" | "GET" | "DELETE", "/api/auth/steam" | "/api/auth/steam/return") if !config::steam() => return Err(refuse(404, "Signing in through Steam is off.")),
+        ("POST", "/api/auth/steam") => {
+            let data = req.json()?;
+            let want = if let Some(token) = data.get("token") {
+                let tried = attempt(vec![format!("link:{}", client_ip(req))])?;
+                let token = js::text(Some(token));
+                let links = s.users.iter().filter_map(|u| u.link.as_ref()).chain(s.invites.iter().filter_map(|i| i.link.as_ref()));
+                let Some(l) = links.into_iter().find(|l| l.works() && l.token.is(&token)) else { return Err(wrong(404, EXPIRED)) };
+                tried.undo();
+                Want::Invite { link: l.token.hash.clone() }
+            } else if js::truthy(data.get("connect")) {
+                let me = me.ok_or_else(|| refuse(401, "Sign in first."))?;
+                // A new way in, so it takes more than a browser someone left open.
+                let tried = attempt(vec![format!("password:{}", me.id)])?;
+                if !check_password(&js::text(data.get("password")), me.password.as_deref().unwrap_or("")) {
+                    return Err(wrong(400, "Your current password is wrong."));
+                }
+                tried.undo();
+                Want::Connect { user: me.id }
+            } else {
+                Want::Login
+            };
+            let (url, cookie) = steam::start(req, want)?;
+            return Ok(Res::json(200, json!({ "url": url })).with("set-cookie", cookie));
+        }
+        ("GET", "/api/auth/steam/return") => return back_from_steam(req, me),
         _ => {}
     }
 
@@ -617,7 +790,7 @@ fn answer(req: &Req, p: &str) -> Result<Res, Fail> {
     match (m, p) {
         ("POST", "/api/auth/password") => {
             let data = req.json()?;
-            let tried = attempt(vec![format!("password:{}", me.name)])?;
+            let tried = attempt(vec![format!("password:{}", me.id)])?;
             let stored = me.password.as_deref().unwrap_or("");
             if !check_password(&js::text(data.get("current")), stored) {
                 return Err(wrong(400, "Your current password is wrong."));
@@ -633,10 +806,39 @@ fn answer(req: &Req, p: &str) -> Result<Res, Fail> {
                     mine.keys.clear();
                 }
                 // Signs out everywhere but here.
-                now.sessions.retain(|x| x.name != me.name || token.as_ref().is_some_and(|t| x.token.is(t)));
+                now.sessions.retain(|x| x.user != me.id || token.as_ref().is_some_and(|t| x.token.is(t)));
                 Ok(())
             })?;
             return ok();
+        }
+        ("DELETE", "/api/auth/steam") => {
+            update(|now| {
+                let mine = mine(now, &me)?;
+                if !mine.has_password() {
+                    return Err(refuse(400, "Steam is your only way to sign in."));
+                }
+                mine.steam = None;
+                Ok(())
+            })?;
+            log(format!("[users] {} disconnected Steam", me.name));
+            return ok();
+        }
+        ("POST", "/api/auth/name") => {
+            attempt(vec![format!("rename:{}", me.id)])?;
+            let name = good_name(&js::text(req.json()?.get("name")))?;
+            let user = update(|now| {
+                if now.find(&name).is_some_and(|u| u.id != me.id) {
+                    return Err(refuse(400, TAKEN));
+                }
+                let mine = mine(now, &me)?;
+                mine.name = name.clone();
+                Ok(mine.clone())
+            })?;
+            if user.name != me.name {
+                log(format!("[users] {} is now called {}", me.name, user.name));
+                crate::lineups::bump(); // they show the name
+            }
+            return Ok(Res::json(200, json!({ "user": user.public() })));
         }
         ("POST", "/api/auth/guide-seen") => {
             if !js::truthy(me.guide_seen.as_ref()) {
@@ -669,75 +871,154 @@ fn answer(req: &Req, p: &str) -> Result<Res, Fail> {
         _ => {}
     }
 
-    // --- managing users (admin) ---
-    if p == "/api/users" || p.starts_with("/api/users/") {
-        if me.role != "admin" {
-            return Err(refuse(403, "Only an admin can do that."));
-        }
-        if p == "/api/users" && m == "GET" {
+    // --- managing users and invitations (admin) ---
+    if me.role != "admin" && (p.starts_with("/api/users") || p.starts_with("/api/invites")) {
+        return Err(refuse(403, "Only an admin can do that."));
+    }
+    let no_such = || refuse(404, "No such user.");
+    let gone = || refuse(404, "That invitation is gone. They may have signed up.");
+    match (m, &p.split('/').skip(2).collect::<Vec<_>>()[..]) {
+        ("GET", ["users"]) => {
             let users: Vec<_> = s.users.iter().map(|u| json!({
-                "name": u.name, "role": u.role, "hasPassword": u.has_password(), "created": u.created,
-                "linkPending": u.link.as_ref().is_some_and(|l| in_future(&l.expires)), "keys": u.keys.len(),
+                "id": u.id, "name": u.name, "role": u.role, "hasPassword": u.has_password(), "steam": u.steam, "created": u.created,
+                "linkPending": u.link.as_ref().is_some_and(Link::works), "keys": u.keys.len(),
             })).collect();
-            return Ok(Res::json(200, json!({ "users": users })));
+            let invites: Vec<_> = s.invites.iter().map(|i| json!({
+                "id": i.id, "role": i.role, "name": i.name, "note": i.note, "created": i.created,
+                "expires": i.link.as_ref().filter(|l| l.works()).map(|l| &l.expires),
+            })).collect();
+            Ok(Res::json(200, json!({ "users": users, "invites": invites })))
         }
-        if p == "/api/users" && m == "POST" {
-            let data = req.json()?;
-            let role = js::text(data.get("role"));
-            let (name, token) = create_user(&js::text(data.get("name")), &role)?;
-            log(format!("[users] {} added {name} ({role})", me.name));
-            return Ok(Res::json(200, json!({ "name": name, "token": token })));
-        }
-        let rest = p.strip_prefix("/api/users/").unwrap_or("");
-        let (who, link) = rest.strip_suffix("/link").map_or((rest, false), |w| (w, true));
-        if !who.is_empty() && !who.contains('/') {
-            let who = percent_encoding::percent_decode_str(who).decode_utf8().unwrap_or_default();
-            let no_such = || refuse(404, "No such user.");
-            if link && m == "POST" {
-                let (name, token) = update(|now| {
-                    let u = now.find_mut(&who).ok_or_else(no_such)?;
-                    Ok((u.name.clone(), u.set_link()))
-                })?;
-                return Ok(Res::json(200, json!({ "name": name, "token": token })));
+        ("PATCH", ["users", id]) => {
+            let role = js::text(req.json()?.get("role"));
+            if !ROLES.contains(&role.as_str()) {
+                return Err(refuse(400, "Unknown role."));
             }
-            if !link && m == "PATCH" {
-                let role = js::text(req.json()?.get("role"));
-                if !ROLES.contains(&role.as_str()) {
-                    return Err(refuse(400, "Unknown role."));
+            let name = update(|now| {
+                if role != "admin" && now.is_last_admin(id) {
+                    return Err(refuse(400, "There has to be at least one admin."));
                 }
-                let name = update(|now| {
-                    let name = now.find(&who).ok_or_else(no_such)?.name.clone();
-                    if role != "admin" && now.is_last_admin(&name) {
-                        return Err(refuse(400, "There has to be at least one admin."));
-                    }
-                    now.find_mut(&name).ok_or_else(no_such)?.role = role.clone();
-                    Ok(name)
-                })?;
-                log(format!("[users] {} made {name} {role}", me.name));
-                return ok();
+                let u = now.by_id_mut(id).ok_or_else(no_such)?;
+                u.role = role.clone();
+                Ok(u.name.clone())
+            })?;
+            log(format!("[users] {} made {name} {role}", me.name));
+            ok()
+        }
+        ("POST", ["users", id, "link"]) => {
+            let (name, token) = update(|now| {
+                let u = now.by_id_mut(id).ok_or_else(no_such)?;
+                Ok((u.name.clone(), u.set_link()))
+            })?;
+            Ok(Res::json(200, json!({ "name": name, "token": token })))
+        }
+        ("DELETE", ["users", id]) => {
+            let gone = update(|now| {
+                let u = now.by_id(id).ok_or_else(no_such)?.clone();
+                if u.id == me.id {
+                    return Err(refuse(400, "You cannot remove yourself."));
+                }
+                if now.is_last_admin(id) {
+                    return Err(refuse(400, "There has to be at least one admin."));
+                }
+                now.users.retain(|x| x.id != u.id);
+                Ok(u)
+            })?;
+            crate::lineups::keep_name(&gone)?;
+            log(format!("[users] {} removed {}", me.name, gone.name));
+            ok()
+        }
+        ("POST", ["invites"]) => {
+            let data = req.json()?;
+            let (role, note) = (js::text(data.get("role")), js::text(data.get("note")));
+            let (id, token) = invite(&role, None, &note)?;
+            log(format!("[users] {} made an invitation ({role})", me.name));
+            Ok(Res::json(200, json!({ "id": id, "token": token })))
+        }
+        ("POST", ["invites", id, "link"]) => {
+            let token = update(|now| Ok(now.invites.iter_mut().find(|i| i.id == *id).ok_or_else(gone)?.set_link()))?;
+            Ok(Res::json(200, json!({ "id": id, "token": token })))
+        }
+        ("DELETE", ["invites", id]) => {
+            update(|now| {
+                let at = now.invites.iter().position(|i| i.id == *id).ok_or_else(gone)?;
+                now.invites.remove(at);
+                Ok(())
+            })?;
+            ok()
+        }
+        _ => Err(refuse(404, "not found")),
+    }
+}
+
+/// What a sign-up link that works is for: (the name, if there is one; whether it's an existing user's).
+fn linked(s: &Store, is_link: impl Fn(&Link) -> bool) -> Option<(Option<String>, bool)> {
+    let fits = |l: &Option<Link>| l.as_ref().is_some_and(|l| l.works() && is_link(l));
+    let user = s.users.iter().find(|u| fits(&u.link)).map(|u| (Some(u.name.clone()), true));
+    user.or_else(|| s.invites.iter().find(|i| fits(&i.link)).map(|i| (i.name.clone(), false)))
+}
+
+/// Back from Steam. This is the browser itself opening an address, so it is sent on to a page of the site,
+/// which says what went wrong if something did ("#/signin/steam-<what>").
+fn back_from_steam(req: &Req, me: Option<User>) -> Result<Res, Fail> {
+    let to = |page: &str| Res { status: 303, ..Default::default() }.with("location", format!("/#/{page}")).with("cache-control", "no-store".into()).with("set-cookie", steam::clear_cookie(req));
+    let tried = attempt(vec![format!("steam:{}", client_ip(req))]);
+    let Ok(tried) = tried else { return Ok(to("signin/steam-busy")) };
+    let Some((want, id)) = steam::finish(req) else { return Ok(to("signin/steam-failed")) };
+    let page = if matches!(want, Want::Connect { .. }) { "account" } else { "signin" };
+    let id = match id {
+        Ok(id) => id,
+        Err("cancelled") => { tried.undo(); return Ok(to(page)) }
+        Err(why) => {
+            js::log(format!("[users] a sign-in through Steam was refused: {why}"));
+            return Ok(to(&format!("{page}/steam-failed")));
+        }
+    };
+    tried.undo();
+    match want {
+        Want::Login => {
+            let s = load()?;
+            let Some(u) = s.users.iter().find(|u| u.steam.as_ref() == Some(&id)) else { return Ok(to("signin/steam-unknown")) };
+            let [a, b] = start_session(req, &u.id)?;
+            js::log(format!("[users] {} signed in through Steam", u.name));
+            Ok(to("").with("set-cookie", a).with("set-cookie", b))
+        }
+        Want::Invite { link } => {
+            let is_link = |l: &Link| l.token.hash == link;
+            let s = load()?;
+            let Some((suggested, _)) = linked(&s, is_link) else { return Ok(to("signin/steam-link")) };
+            let name = if suggested.is_some() { None } else { steam::name(&id) };
+            let (user, new) = match accept(is_link, Way::Steam(id.clone(), name)) {
+                Ok(done) => done,
+                Err(e) if e.status == Some(404) => return Ok(to("signin/steam-link")),
+                Err(e) if e.status == Some(409) => return Ok(to("signin/steam-taken")),
+                Err(e) => return Err(e),
+            };
+            let [a, b] = start_session(req, &user.id)?;
+            js::log(format!("[users] {} {} with Steam", user.name, if new { "signed up" } else { "starts over" }));
+            Ok(to(if new { "welcome" } else { "account" }).with("set-cookie", a).with("set-cookie", b))
+        }
+        Want::Connect { user } => {
+            // Still the same person in this browser.
+            let Some(me) = me.filter(|m| m.id == user) else { return Ok(to("signin/steam-failed")) };
+            let free = update(|now| {
+                if now.users.iter().any(|u| u.steam.as_ref() == Some(&id) && u.id != me.id) {
+                    return Ok(false);
+                }
+                mine(now, &me)?.steam = Some(id.clone());
+                Ok(true)
+            })?;
+            if !free {
+                return Ok(to("account/steam-taken"));
             }
-            if !link && m == "DELETE" {
-                let name = update(|now| {
-                    let name = now.find(&who).ok_or_else(no_such)?.name.clone();
-                    if name == me.name {
-                        return Err(refuse(400, "You cannot remove yourself."));
-                    }
-                    if now.is_last_admin(&name) {
-                        return Err(refuse(400, "There has to be at least one admin."));
-                    }
-                    now.users.retain(|u| u.name != name);
-                    Ok(name)
-                })?;
-                log(format!("[users] {} removed {name}", me.name));
-                return ok();
-            }
+            js::log(format!("[users] {} connected Steam", me.name));
+            Ok(to("account"))
         }
     }
-    Err(refuse(404, "not found"))
 }
 
 fn mine<'a>(now: &'a mut Store, me: &User) -> Result<&'a mut User, Fail> {
-    now.find_mut(&me.name).ok_or_else(|| refuse(401, "Sign in first."))
+    now.by_id_mut(&me.id).ok_or_else(|| refuse(401, "Sign in first."))
 }
 
 // ---------- what a user may do with a lineup ----------
@@ -748,9 +1029,9 @@ pub fn can_review(u: Option<&User>) -> bool {
 fn pending(l: &Map<String, Value>) -> bool {
     l.get("status").is_some_and(|s| s == "pending")
 }
-/// Whether it's this user's lineup. (authorGone: by someone else who had the same name before.)
+/// Whether it's this user's lineup.
 pub fn wrote(u: &User, l: &Map<String, Value>) -> bool {
-    l.get("author").is_some_and(|a| *a == u.name) && !js::truthy(l.get("authorGone"))
+    l.get("authorId").is_some_and(|a| *a == u.id)
 }
 /// Suggestions (status "pending") are only visible to their author and to reviewers.
 pub fn can_see(u: Option<&User>, l: &Map<String, Value>) -> bool {

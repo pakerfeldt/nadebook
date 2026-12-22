@@ -6,7 +6,9 @@
 //!                       the published lineups; signing in is only for submitting, editing and reviewing.
 //!   NADEBOOK_ADMIN      a name: on start, if there is no admin yet, this user is made (or promoted to) admin
 //!                       and a sign-up link is printed in the log. Does nothing once an admin exists.
-//!   NADEBOOK_URL        the site's public address. Only used to print whole sign-up links.
+//!   NADEBOOK_URL        the site's public address, for whole sign-up links and for Steam.
+//!   NADEBOOK_STEAM      "invited": people with a sign-up link can use Steam instead of a password. Needs
+//!                       NADEBOOK_URL. "off" (default).
 //!   NADEBOOK_PROXY      where visitors' addresses come from, for the sign-in limits: "cloudflare"
 //!                       (CF-Connecting-IP) or "forwarded" (X-Forwarded-For, set by your reverse proxy).
 //!                       Unset: the connection itself. Only set it when every request passes that proxy.
@@ -98,6 +100,19 @@ pub fn proxy() -> Proxy {
 /// NADEBOOK_URL without a trailing slash, or a placeholder.
 pub fn public_url() -> Option<String> {
     var("NADEBOOK_URL").map(|u| u.trim_end_matches('/').to_string()).filter(|u| !u.is_empty())
+}
+/// Whether people can sign in through Steam.
+pub fn steam() -> bool {
+    lower("NADEBOOK_STEAM") == "invited" && public_url().is_some()
+}
+/// Why NADEBOOK_STEAM does nothing, if it is set and doesn't.
+pub fn steam_problem() -> Option<&'static str> {
+    match lower("NADEBOOK_STEAM").as_str() {
+        "" | "off" => None,
+        "invited" if public_url().is_some() => None,
+        "invited" => Some("NADEBOOK_STEAM needs NADEBOOK_URL, the site's public address. Signing in through Steam is off."),
+        _ => Some("NADEBOOK_STEAM must be \"invited\" or \"off\". Signing in through Steam is off."),
+    }
 }
 pub fn link(token: &str) -> String {
     format!("{}/#/signup/{token}", public_url().unwrap_or_else(|| "<the site address>".into()))

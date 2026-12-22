@@ -19,6 +19,7 @@ async function call(method, url, { body, as, key, headers = {} } = {}) {
   const cookies = r.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
   return { status: r.status, cookies, raw: r.headers.getSetCookie(), headers: r.headers, body: await r.json().catch(() => null) };
 }
+const idOf = async (name) => (await call('GET', '/api/users', { as: boss })).body.users.find((u) => u.name === name).id;
 const join = async (name, role, password) => (await call('POST', '/api/auth/invite', { body: { token: await addUser(dir, name, role), password } })).cookies;
 const lineupOf = (id, o = {}) => ({ id, map: 'de_mirage', title: 'x', side: 'T', type: 'smoke', to: { x: 2, y: 2 }, ...o });
 const send = (key, id, o, images = { 'aim.png': PNG }) => call('POST', '/api/capture/lineup', { key, body: { name: `${id}~1`, images, lineup: lineupOf(id, o) } });
@@ -47,7 +48,7 @@ before(async () => {
 after(async () => { await srv.stop(); await rm(dir, { recursive: true, force: true }); });
 
 test('an app key only works for what the app needs, and a session not for that', async () => {
-  for (const [m, url] of [['GET', '/api/users'], ['POST', '/api/users/boss/link'], ['POST', '/api/auth/keys'], ['GET', '/api/auth/keys'], ['GET', '/api/settings/crosshair'], ['DELETE', '/api/lineup/mirage/x']]) {
+  for (const [m, url] of [['GET', '/api/users'], ['POST', `/api/users/${await idOf('boss')}/link`], ['POST', '/api/invites'], ['POST', '/api/auth/keys'], ['GET', '/api/auth/keys'], ['GET', '/api/settings/crosshair'], ['DELETE', '/api/lineup/mirage/x']]) {
     assert.equal((await call(m, url, { key: bossKey })).status, 401, `${m} ${url}`);
   }
   assert.equal((await call('GET', '/api/auth/me', { key: bossKey })).body.user, null);
@@ -61,7 +62,7 @@ test('a reset link deletes the app keys, and a changed password makes an unused 
   let as = await join('reset', 'contributor', 'password4');
   const key = async () => (await call('POST', '/api/auth/keys', { as })).body.key;
   const works = async (k) => (await call('GET', '/api/capture/ping', { key: k })).status === 200;
-  const link = async () => (await call('POST', '/api/users/reset/link', { as: boss })).body.token;
+  const link = async () => (await call('POST', `/api/users/${await idOf('reset')}/link`, { as: boss })).body.token;
   const old = await key();
   assert.ok(await works(old));
   as = (await call('POST', '/api/auth/invite', { body: { token: await link(), password: 'password5' } })).cookies;
@@ -138,7 +139,7 @@ test('a new user with a removed one\'s name does not get their lineups', async (
   const { id } = (await send((await call('POST', '/api/auth/keys', { as: first })).body.key, 'sams')).body;
   const edit = (as) => call('PATCH', `/api/lineup/mirage/${id}`, { as, body: { title: 'edited' } });
   assert.equal((await edit(first)).status, 200);
-  assert.equal((await call('DELETE', '/api/users/Sam', { as: boss })).status, 200);
+  assert.equal((await call('DELETE', `/api/users/${await idOf('Sam')}`, { as: boss })).status, 200);
   const second = await join('Sam', 'publisher', 'password1');
   assert.equal((await edit(second)).status, 403);
   const key = (await call('POST', '/api/auth/keys', { as: second })).body.key;
@@ -147,7 +148,7 @@ test('a new user with a removed one\'s name does not get their lineups', async (
 
 test('contributors can only have so much waiting for review', async () => {
   const key = (await call('POST', '/api/auth/keys', { as: await join('busy', 'contributor', 'password1') })).body.key;
-  const lineup = JSON.stringify({ ...lineupOf('x'), map: undefined, author: 'busy', status: 'pending' });
+  const lineup = JSON.stringify({ ...lineupOf('x'), map: undefined, author: 'busy', authorId: await idOf('busy'), status: 'pending' });
   for (let i = 0; i < 99; i++) {
     const d = path.join(dir, 'lineups/nuke', `busy${i}`);
     await mkdir(d, { recursive: true });

@@ -54,7 +54,8 @@ test('accepts what the capture program sends, without unknown fields', async () 
   assert.equal(status, 'pending');
   const stored = JSON.parse(await readFile(path.join(dir, 'lineups', map, id, 'lineup.json'), 'utf8'));
   const { id: _i, map: _m, ...want } = good();
-  const { author, created, status: s, ...rest } = stored;
+  const { author, authorId, created, status: s, ...rest } = stored;
+  assert.match(authorId, /^[0-9a-f]{16}$/);
   assert.deepEqual(rest, want);
   assert.equal(author, 'kid');
 });

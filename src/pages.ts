@@ -1,6 +1,6 @@
 // The pages around the maps: signing in, choosing a password from a sign-up link, your account and
 // app keys, managing users (admins) and the review queue (admins and publishers).
-import { api, canReview, loadMe, me, ROLE_LABEL, setMe, type Me, type Role } from './auth';
+import { api, canReview, loadMe, me, ROLE_LABEL, setMe, steam, type Me, type Role } from './auth';
 import { loadLineups, lineups, mapById, siteTitle } from './data';
 import { updateGuideBanner } from './guide';
 import { accountHtml, bindCopy, brandHtml, confirmModal, esc, fmtDate, revealHtml, showError } from './ui';
@@ -32,18 +32,39 @@ async function afterSignIn(user: Me, to: string) {
   else location.hash = to;
 }
 
+// ---------- Steam ----------
+/** What the server says in the address when someone comes back from Steam and it didn't work. */
+const STEAM_ERROR: Record<string, string> = {
+  'steam-unknown': 'That Steam account has no access here. Ask an admin of this site for a sign-up link.',
+  'steam-taken': 'That Steam account belongs to another user here.',
+  'steam-link': 'This link has expired or was already used. Ask an admin for a new one.',
+  'steam-busy': 'Too many attempts. Try again in a few minutes.',
+  'steam-failed': 'Signing in through Steam did not work. Try again.',
+};
+/** Valve asks sites to use this picture of theirs. */
+const steamButton = () => '<button type="button" class="steam"><img src="/steam.png" alt="Sign in through Steam" /></button>';
+
+/** Off to Steam's own page. The server sends the browser back. */
+async function toSteam(body: { token?: string; connect?: boolean; password?: string } = {}) {
+  const { url } = await api<{ url: string }>('POST', '/api/auth/steam', body);
+  location.assign(url);
+}
+
 // ---------- sign in ----------
-export function renderSignin(returnTo: string, required = false) {
+export function renderSignin(returnTo: string, required = false, error = '') {
   page('Sign in', `
     <form class="card narrow signin">
       ${required ? '<p class="muted">Sign in to see the lineups on this site.</p>' : ''}
       <label>Name <input name="name" autocomplete="username" required /></label>
       <label>Password <input name="password" type="password" autocomplete="current-password" required /></label>
       <button class="btn primary">Sign in</button>
+      ${steam ? `<div class="or">or</div>${steamButton()}` : ''}
       <p class="muted small">No account? Ask an admin of this site for a sign-up link.</p>
     </form>`);
   const f = app.querySelector<HTMLFormElement>('form')!;
   f.querySelector<HTMLInputElement>('input')!.focus();
+  if (STEAM_ERROR[error]) formError(f, STEAM_ERROR[error]);
+  f.querySelector('.steam')?.addEventListener('click', () => toSteam().catch((err) => formError(f, err.message)));
   f.addEventListener('submit', async (e) => {
     e.preventDefault();
     formError(f);
@@ -54,31 +75,35 @@ export function renderSignin(returnTo: string, required = false) {
   });
 }
 
-// ---------- sign-up link: choose a password ----------
+// ---------- sign-up link: choose a name and a password ----------
 export async function renderSignup(token: string) {
   const here = location.hash;
   page('Sign up', '<div class="card narrow"><p class="muted">Checking the link...</p></div>');
-  let info: { name: string; hasPassword: boolean };
+  let info: { name: string | null; reset: boolean };
   try { info = await api('POST', '/api/auth/invite/check', { token }); }
   catch (err) { if (location.hash === here) page('Sign up', `<div class="card narrow"><p>${esc((err as Error).message)}</p></div>`); return; }
   if (location.hash !== here) return; // moved on to another page while this one loaded
-  page(info.hasPassword ? 'New password' : 'Sign up', `
+  page(info.reset ? 'New password' : 'Sign up', `
     <form class="card narrow">
-      <p>${info.hasPassword ? 'Choose a new password for' : 'Welcome. Choose a password for'} <b>${esc(info.name)}</b>.</p>
-      ${info.hasPassword ? '<p class="muted small">Your app keys are deleted too. Make a new one for the Nadebook app afterwards.</p>' : ''}
-      <input type="text" name="username" value="${esc(info.name)}" autocomplete="username" hidden />
+      ${steam && !info.reset ? `${steamButton()}<div class="or">or choose a password</div>` : ''}
+      ${info.reset ? `<p>Choose a new password for <b>${esc(info.name)}</b>.</p>
+      <p class="muted small">This replaces how you signed in before and deletes your app keys. Make a new one for the Nadebook app afterwards.</p>
+      <input type="text" name="username" value="${esc(info.name)}" autocomplete="username" hidden />` : `
+      <label>Your name <input name="name" value="${esc(info.name ?? '')}" autocomplete="username" maxlength="32" required /></label>`}
       <label>Password <input name="password" type="password" autocomplete="new-password" minlength="8" required /></label>
       <label>Repeat it <input name="repeat" type="password" autocomplete="new-password" minlength="8" required /></label>
       <button class="btn primary">Save and sign in</button>
+      ${steam && info.reset ? `<div class="or">or</div>${steamButton()}` : ''}
     </form>`);
   const f = app.querySelector<HTMLFormElement>('form')!;
-  f.querySelector<HTMLInputElement>('input[name=password]')!.focus();
+  f.querySelector<HTMLInputElement>(info.reset ? 'input[name=password]' : 'input[name=name]')!.focus();
+  f.querySelector('.steam')?.addEventListener('click', () => toSteam({ token }).catch((err) => formError(f, err.message)));
   f.addEventListener('submit', async (e) => {
     e.preventDefault();
     const d = formData(f);
     if (d.password !== d.repeat) return formError(f, 'The two passwords are not the same.');
     try {
-      const { user } = await api('POST', '/api/auth/invite', { token, password: d.password });
+      const { user } = await api('POST', '/api/auth/invite', { token, name: d.name, password: d.password });
       // Drop the token from the address bar and history.
       history.replaceState(null, '', '#/account');
       await afterSignIn(user, '#/account');
@@ -86,10 +111,38 @@ export async function renderSignup(token: string) {
   });
 }
 
+// ---------- your name ----------
+/** A form with a name field: saves it, then goes on. */
+function bindName(f: HTMLFormElement, then: () => void) {
+  f.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    formError(f);
+    try {
+      const { user } = await api<{ user: Me }>('POST', '/api/auth/name', { name: formData(f).name });
+      await setMe(user);
+      await loadLineups().catch(() => {});
+      then();
+    } catch (err) { formError(f, (err as Error).message); }
+  });
+}
+
+/** Just signed up with Steam: keep the name from there, or choose another. */
+export function renderWelcome() {
+  if (!me) return void (location.hash = '#/signin');
+  page('Welcome', `
+    <form class="card narrow">
+      <label>Your name on this site <input name="name" value="${esc(me.name)}" maxlength="32" required /></label>
+      <button class="btn primary">Done</button>
+    </form>`);
+  const f = app.querySelector<HTMLFormElement>('form')!;
+  f.querySelector('input')!.select();
+  bindName(f, () => (location.hash = '#/account'));
+}
+
 // ---------- your account ----------
 type Key = { id: string; hint: string | null; created: string; lastUsed: string | null };
 
-export async function renderAccount() {
+export async function renderAccount(error = '') {
   if (!me) return void (location.hash = '#/signin');
   const here = location.hash;
   const { keys } = await api<{ keys: Key[] }>('GET', '/api/auth/keys').catch(() => ({ keys: [] as Key[] }));
@@ -100,6 +153,10 @@ export async function renderAccount() {
         <div><h2>${esc(me.name)}</h2><p class="muted">${ROLE_LABEL[me.role]}</p></div>
         <button class="btn signout">Sign out</button>
       </div>
+      <form class="rename">
+        <label>Name</label>
+        <div class="row"><input name="name" value="${esc(me.name)}" maxlength="32" aria-label="Name" required /><button class="btn">Change</button></div>
+      </form>
     </section>
     <section class="card">
       <h3>Getting started</h3>
@@ -116,7 +173,16 @@ export async function renderAccount() {
       <div class="new-key-out"></div>
       <button class="btn new-key">New app key</button>
     </section>
-    <form class="card password">
+    ${steam && (me.hasPassword || me.hasSteam) ? `<form class="card steam-account">
+      <h3>Steam</h3>
+      ${me.hasSteam ? `<p class="muted">${me.hasPassword ? 'You can sign in through Steam.' : 'You sign in through Steam.'}</p>
+      ${me.hasPassword ? '<button type="button" class="btn disconnect">Disconnect</button>' : ''}` : `
+      <p class="muted">Sign in through Steam instead of with your password.</p>
+      <input type="text" name="username" value="${esc(me.name)}" autocomplete="username" hidden />
+      <label>Current password <input name="password" type="password" autocomplete="current-password" required /></label>
+      <button class="btn">Connect Steam</button>`}
+    </form>` : ''}
+    ${me.hasPassword ? `<form class="card password">
       <h3>Change password</h3>
       <input type="text" name="username" value="${esc(me.name)}" autocomplete="username" hidden />
       <label>Current password <input name="current" type="password" autocomplete="current-password" required /></label>
@@ -124,7 +190,18 @@ export async function renderAccount() {
       <label>Repeat it <input name="repeat" type="password" autocomplete="new-password" minlength="8" required /></label>
       <label class="check"><input name="deleteKeys" type="checkbox" /> Delete my app keys too</label>
       <button class="btn">Change password</button>
-    </form>`);
+    </form>` : ''}`);
+  bindName(app.querySelector<HTMLFormElement>('form.rename')!, () => void renderAccount());
+  const st = app.querySelector<HTMLFormElement>('form.steam-account');
+  if (st && STEAM_ERROR[error]) formError(st, STEAM_ERROR[error]);
+  st?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    toSteam({ connect: true, password: formData(st).password }).catch((err) => formError(st, err.message));
+  });
+  st?.querySelector('.disconnect')?.addEventListener('click', async () => {
+    try { await api('DELETE', '/api/auth/steam'); await loadMe(); await renderAccount(); }
+    catch (err) { formError(st, (err as Error).message); }
+  });
 
   app.querySelector('.signout')!.addEventListener('click', async () => {
     await api('POST', '/api/auth/logout').catch(() => {});
@@ -155,8 +232,8 @@ export async function renderAccount() {
       }),
     ),
   );
-  const f = app.querySelector<HTMLFormElement>('form.password')!;
-  f.addEventListener('submit', async (e) => {
+  const f = app.querySelector<HTMLFormElement>('form.password');
+  f?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const d = formData(f);
     if (d.password !== d.repeat) return formError(f, 'The two new passwords are not the same.');
@@ -172,39 +249,49 @@ export async function renderAccount() {
   });
 }
 
-// ---------- users (admin) ----------
-type UserRow = { name: string; role: Role; hasPassword: boolean; linkPending: boolean; keys: number; created: string };
+// ---------- users and invitations (admin) ----------
+type UserRow = { id: string; name: string; role: Role; hasPassword: boolean; steam: string | null; linkPending: boolean; keys: number };
+type InviteRow = { id: string; role: Role; name: string | null; note: string | null; expires: string | null };
 const linkUrl = (token: string) => `${location.origin}/#/signup/${token}`;
 const roleOptions = (cur: Role) =>
   (Object.keys(ROLE_LABEL) as Role[]).map((r) => `<option value="${r}" ${r === cur ? 'selected' : ''}>${ROLE_LABEL[r]}</option>`).join('');
 
-export async function renderUsers(reveal?: { name: string; token: string }) {
+export async function renderUsers(reveal?: { token: string; name?: string }) {
   if (me?.role !== 'admin') return void (location.hash = me ? '#/' : '#/signin');
   const here = location.hash;
-  let users: UserRow[];
-  try { ({ users } = await api<{ users: UserRow[] }>('GET', '/api/users')); }
+  let users: UserRow[], invites: InviteRow[];
+  try { ({ users, invites } = await api<{ users: UserRow[]; invites: InviteRow[] }>('GET', '/api/users')); }
   catch (err) { return showError((err as Error).message); }
   if (location.hash !== here) return; // moved on to another page while this one loaded
-  const linkNote = (name: string) => `Send this link to ${name}. It works once and expires in 7 days.`;
   page('Users', `
     <form class="card add-user">
-      <h3>Add someone</h3>
+      <h3>Invite someone</h3>
       <div class="row">
-        <input name="name" placeholder="Name" maxlength="32" required />
+        <input name="note" placeholder="Note, only for admins" maxlength="60" />
         <select name="role">${roleOptions('contributor')}</select>
-        <button class="btn primary">Add</button>
+        <button class="btn primary">Create link</button>
       </div>
-      <p class="muted small">Admin: everything, including users. Publisher: lineups go live at once, and reviews suggestions. Contributor: lineups are suggestions until reviewed. Everyone gets a link to choose their own password.</p>
+      <p class="muted small">Contributor: lineups are reviewed first. Publisher: lineups go live at once, and reviews others. Admin: everything.</p>
     </form>
-    ${reveal ? revealHtml(linkUrl(reveal.token), linkNote(reveal.name)) : ''}
+    ${reveal ? revealHtml(linkUrl(reveal.token), `Send this link${reveal.name ? ` to ${reveal.name}` : ''}. It works once, for 7 days.`) : ''}
+    ${invites.length ? `<section class="card">
+      <h3>Invitations</h3>
+      <table class="users"><tbody>${invites.map((i) => `
+        <tr data-invite="${esc(i.id)}">
+          <td>${esc(i.note ?? i.name ?? 'No note')}</td>
+          <td class="muted">${ROLE_LABEL[i.role]}</td>
+          <td class="muted">${i.expires ? `Until ${fmtDate(i.expires)}` : 'Expired'}</td>
+          <td class="actions"><button class="btn subtle new-link">New link</button><button class="btn subtle danger-text remove">Remove</button></td>
+        </tr>`).join('')}</tbody></table>
+    </section>` : ''}
     <section class="card">
       <table class="users">
-        <thead><tr><th>Name</th><th>Role</th><th>Status</th><th></th></tr></thead>
+        <thead><tr><th>Name</th><th>Role</th><th>Signs in with</th><th></th></tr></thead>
         <tbody>${users.map((u) => `
-          <tr data-name="${esc(u.name)}">
+          <tr data-user="${esc(u.id)}">
             <td>${esc(u.name)}${u.name === me!.name ? ' <span class="muted">(you)</span>' : ''}</td>
             <td><select class="role">${roleOptions(u.role)}</select></td>
-            <td class="muted">${u.hasPassword ? `Signed up${u.keys ? `, ${u.keys} app key${u.keys === 1 ? '' : 's'}` : ''}` : u.linkPending ? 'Link not used yet' : 'No password yet'}</td>
+            <td class="muted">${[u.hasPassword ? 'Password' : '', u.steam ? `<a href="https://steamcommunity.com/profiles/${esc(u.steam)}" target="_blank" rel="noopener">Steam</a>` : ''].filter(Boolean).join(', ')}</td>
             <td class="actions">
               <button class="btn subtle new-link" title="A new sign-up link, e.g. for a forgotten password">New link</button>
               ${u.name === me!.name ? '' : '<button class="btn subtle danger-text remove">Remove</button>'}
@@ -217,35 +304,39 @@ export async function renderUsers(reveal?: { name: string; token: string }) {
   const f = app.querySelector<HTMLFormElement>('form.add-user')!;
   f.addEventListener('submit', async (e) => {
     e.preventDefault();
-    try {
-      const r = await api<{ name: string; token: string }>('POST', '/api/users', formData(f));
-      await renderUsers(r);
-    } catch (err) { formError(f, (err as Error).message); }
+    const d = formData(f);
+    try { await renderUsers({ ...(await api<{ token: string }>('POST', '/api/invites', d)), name: d.note.trim() }); }
+    catch (err) { formError(f, (err as Error).message); }
   });
-  app.querySelectorAll<HTMLTableRowElement>('tr[data-name]').forEach((tr) => {
-    const name = tr.dataset.name!;
-    const url = `/api/users/${encodeURIComponent(name)}`;
-    const sel = tr.querySelector<HTMLSelectElement>('select.role')!;
-    const was = sel.value;
-    sel.addEventListener('change', async () => {
-      try { await api('PATCH', url, { role: sel.value }); if (name === me!.name) { await loadMe(); await renderUsers(); } }
-      catch (err) { sel.value = was; showError((err as Error).message); }
-    });
+  /** "New link" and "Remove" on a row. */
+  const bindRow = (tr: HTMLTableRowElement, url: string, name: string, title: string, text: string) => {
     tr.querySelector('.new-link')!.addEventListener('click', async () => {
-      try { await renderUsers(await api('POST', `${url}/link`)); }
+      try { await renderUsers({ ...(await api<{ token: string }>('POST', `${url}/link`)), name }); }
       catch (err) { showError((err as Error).message); }
     });
     tr.querySelector('.remove')?.addEventListener('click', () =>
       confirmModal({
-        title: `Remove ${name}?`,
-        text: 'They can no longer sign in, and their app keys stop working. Their lineups stay.',
-        confirm: 'Remove',
+        title, text, confirm: 'Remove',
         onConfirm: async () => {
           try { await api('DELETE', url); await renderUsers(); }
           catch (err) { showError((err as Error).message); }
         },
       }),
     );
+  };
+  app.querySelectorAll<HTMLTableRowElement>('tr[data-invite]').forEach((tr) => {
+    const i = invites.find((x) => x.id === tr.dataset.invite)!;
+    bindRow(tr, `/api/invites/${i.id}`, i.note ?? i.name ?? '', 'Remove this invitation?', 'Its link stops working.');
+  });
+  app.querySelectorAll<HTMLTableRowElement>('tr[data-user]').forEach((tr) => {
+    const u = users.find((x) => x.id === tr.dataset.user)!;
+    const url = `/api/users/${u.id}`;
+    bindRow(tr, url, u.name, `Remove ${u.name}?`, 'They can no longer sign in, and their app keys stop working. Their lineups stay.');
+    const sel = tr.querySelector<HTMLSelectElement>('select.role')!;
+    sel.addEventListener('change', async () => {
+      try { await api('PATCH', url, { role: sel.value }); if (u.name === me!.name) { await loadMe(); await renderUsers(); } }
+      catch (err) { sel.value = u.role; showError((err as Error).message); }
+    });
   });
 }
 

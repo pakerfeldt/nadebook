@@ -174,12 +174,12 @@ test('changing the password signs out everywhere else', async () => {
 
 test('no change is lost when many happen at once, also from the command line', async () => {
   await Promise.all([...Array(40)].map((_, i) => (i % 2
-    ? call('POST', '/api/users', { as: boss, body: { name: `site${i}`, role: 'contributor' } })
+    ? call('POST', '/api/invites', { as: boss, body: { note: `site${i}`, role: 'contributor' } })
     : addUser(dir, `cli${i}`, 'contributor'))));
   await Promise.all([...Array(8)].map(() => call('POST', '/api/auth/keys', { as: boss })));
   const s = JSON.parse(await readFile(path.join(dir, 'users.json'), 'utf8'));
-  assert.equal(s.users.filter((u) => u.name.startsWith('site')).length, 20);
-  assert.equal(s.users.filter((u) => u.name.startsWith('cli')).length, 20);
+  assert.equal(s.invites.filter((i) => i.note?.startsWith('site')).length, 20);
+  assert.equal(s.invites.filter((i) => i.name?.startsWith('cli')).length, 20);
   assert.equal(s.users.find((u) => u.name === 'boss').keys.length, 8);
 });
 
@@ -191,11 +191,11 @@ test('when users.json cannot be written the server goes on, and recovers', { ski
   await chmod(dir, 0o555);
   try {
     assert.equal((await call('GET', '/api/capture/ping', { headers: { authorization: `Bearer ${key}` } })).status, 200);
-    assert.equal((await call('POST', '/api/users', { as: boss, body: { name: 'ghost', role: 'contributor' } })).status, 500);
+    assert.equal((await call('POST', '/api/invites', { as: boss, body: { note: 'ghost', role: 'contributor' } })).status, 500);
   } finally { await chmod(dir, 0o755); }
-  const names = (await call('GET', '/api/users', { as: boss })).body.users.map((u) => u.name);
+  const names = (await call('GET', '/api/users', { as: boss })).body.invites.map((i) => i.note);
   assert.ok(!names.includes('ghost'));
-  assert.equal((await call('POST', '/api/users', { as: boss, body: { name: 'later', role: 'contributor' } })).status, 200);
+  assert.equal((await call('POST', '/api/invites', { as: boss, body: { note: 'later', role: 'contributor' } })).status, 200);
 });
 
 // Last: it uses up this address's attempts.

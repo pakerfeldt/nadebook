@@ -10,6 +10,7 @@ mod js;
 mod lineups;
 mod net;
 mod program;
+mod steam;
 mod users;
 mod validate;
 
@@ -171,19 +172,19 @@ fn first_admin() -> Result<(), Fail> {
     if s.users.iter().any(|u| u.role == "admin") {
         return Ok(());
     }
-    let (name, token) = if s.find(&name).is_some() {
+    if s.find(&name).is_some() {
         users::update(|now| {
-            let u = now.find_mut(&name).ok_or_else(|| refuse(404, "No such user."))?;
-            u.role = "admin".into();
-            Ok((u.name.clone(), if u.password.is_none() { Some(u.set_link()) } else { None }))
-        })?
-    } else {
-        users::create_user(&name, "admin").map(|(name, token)| (name, Some(token)))?
-    };
-    log(format!("{name} is the admin (NADEBOOK_ADMIN)."));
-    if let Some(token) = token {
-        log(format!("Sign-up link for {name}, valid 7 days: {}", config::link(&token)));
+            now.find_mut(&name).ok_or_else(|| refuse(404, "No such user."))?.role = "admin".into();
+            Ok(())
+        })?;
+        log(format!("{name} is the admin (NADEBOOK_ADMIN)."));
+        return Ok(());
     }
+    // Invited before, but not signed up yet: a new link.
+    let again = users::update(|now| Ok(now.invite_for(&name).map(|i| { i.role = "admin".into(); i.set_link() })))?;
+    let token = match again { Some(t) => t, None => users::invite("admin", Some(&name), "")?.1 };
+    log(format!("{name} will be the admin (NADEBOOK_ADMIN)."));
+    log(format!("Sign-up link for {name}, valid 7 days: {}", config::link(&token)));
     Ok(())
 }
 
@@ -195,6 +196,8 @@ async fn serve() -> Result<(), Fail> {
         Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => return Err(e.into()),
         Err(_) => TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)).await?, // no IPv6 here
     };
+    users::update(|_| Ok(()))?; // saves the ids of users who had none
+    lineups::migrate()?;
     if let Err(e) = first_admin() {
         log(format!("NADEBOOK_ADMIN: {}", e.message));
     }
@@ -205,6 +208,9 @@ async fn serve() -> Result<(), Fail> {
         Some(i) => format!("Capture program v{}: {}", i.version, i.download),
         None => "No capture program to offer (no build, NADEBOOK_APP=off, or a build of your own without NADEBOOK_APP=own)".into(),
     });
+    if let Some(problem) = config::steam_problem() {
+        log(problem);
+    }
     let all = users::load()?;
     log(if all.users.iter().any(|u| u.role == "admin") {
         format!("{} user(s): {}", all.users.len(), all.users.iter().map(|u| format!("{} ({})", u.name, u.role)).collect::<Vec<_>>().join(", "))

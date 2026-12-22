@@ -1,6 +1,6 @@
 //! Commands for whoever runs the server. (In Docker: docker exec nadebook nadebook <command>.)
 //!
-//!   nadebook user add <name> [admin|publisher|contributor]   new user (default contributor): prints a sign-up link
+//!   nadebook user add <name> [admin|publisher|contributor]   invitation (default contributor): prints a sign-up link
 //!   nadebook user list
 //!   nadebook user role <name> <role>
 //!   nadebook user link <name>                                 a new sign-up link, e.g. for a forgotten password
@@ -31,33 +31,39 @@ pub fn user(args: &[String]) -> Result<(), Fail> {
     match (cmd, name.is_empty(), role) {
         ("add", false, role) => {
             let role = role.unwrap_or_else(|| "contributor".into());
-            let (name, token) = users::create_user(&name, &role)?;
-            println!("Added {name} ({role}).");
+            let (_, token) = users::invite(&role, Some(&name), "")?;
+            println!("Invited {name} ({role}). They can choose another name.");
             show_link(&name, &token);
         }
         ("list", ..) => {
             let s = users::load()?;
-            if s.users.is_empty() {
+            if s.users.is_empty() && s.invites.is_empty() {
                 println!("No users yet: nadebook user add <name> admin");
             }
             for u in &s.users {
-                let state = if u.password.is_some() { "can sign in" } else if u.link.is_some() { "sign-up link not used yet" } else { "no password (needs a link)" };
-                println!("{:<20} {:<12} {state}, {} app key(s)", u.name, u.role, u.keys.len());
+                println!("{:<20} {:<12} {} app key(s)", u.name, u.role, u.keys.len());
+            }
+            for i in &s.invites {
+                println!("{:<20} {:<12} invited, not signed up yet", i.label(), i.role);
             }
         }
         ("role", false, Some(role)) => {
             let name = users::update(|s| {
-                let who = s.find(&name).ok_or_else(no_such)?.name.clone();
-                if role != "admin" && s.is_last_admin(&who) {
+                let id = s.find(&name).ok_or_else(no_such)?.id.clone();
+                if role != "admin" && s.is_last_admin(&id) {
                     return Err(refuse(400, "There has to be at least one admin."));
                 }
-                s.find_mut(&who).ok_or_else(no_such)?.role = role.clone();
-                Ok(who)
+                let u = s.find_mut(&name).ok_or_else(no_such)?;
+                u.role = role.clone();
+                Ok(u.name.clone())
             })?;
             println!("{name} is now {role}.");
         }
         ("link", false, _) => {
             let (name, token) = users::update(|s| {
+                if let Some(i) = s.invite_for(&name) {
+                    return Ok((i.label().to_string(), i.set_link()));
+                }
                 let u = s.find_mut(&name).ok_or_else(no_such)?;
                 Ok((u.name.clone(), u.set_link()))
             })?;
@@ -65,11 +71,20 @@ pub fn user(args: &[String]) -> Result<(), Fail> {
         }
         ("remove", false, _) => {
             let name = users::update(|s| {
-                let who = s.find(&name).ok_or_else(no_such)?.name.clone();
-                s.users.retain(|u| u.name != who);
-                Ok(who)
+                if s.remove_invite(&name) {
+                    return Ok(None);
+                }
+                let who = s.find(&name).ok_or_else(no_such)?.clone();
+                s.users.retain(|u| u.id != who.id);
+                Ok(Some(who))
             })?;
-            println!("Removed {name}: their password and app keys no longer work.");
+            match name {
+                Some(u) => {
+                    crate::lineups::keep_name(&u)?;
+                    println!("Removed {}: they can't sign in, and their app keys no longer work.", u.name);
+                }
+                None => println!("Removed the invitation."),
+            }
         }
         _ => println!("{USAGE}"),
     }

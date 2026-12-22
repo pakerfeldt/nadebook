@@ -47,11 +47,15 @@ Everything is in `users.json`. Passwords are stored as salted scrypt hashes; app
 
 An app key only works for what the app needs (`/api/capture/*` and `/api/app*`), and the session cookie for everything else. Requests that change something are refused when the browser says they come from another site.
 
+Users can change their name, so everything else points to their id: `authorId` in a lineup, `user` in a session. An invitation is not a user yet: it has a role, a link and a note for admins, and whoever accepts it chooses a name. Older data is brought up to date when the server starts.
+
 Without signing in, visitors of a public server don't see who made a lineup. A new user who gets the name of a removed one doesn't get their lineups.
 
 Admins can change every lineup, publishers their own and waiting suggestions, and contributors their own until it is approved. Admins and publishers can delete every lineup.
 
 When a contributor changes an approved lineup from the game, it goes back to review. Approving only works for the version the reviewer saw. A contributor can have 100 suggestions waiting, and 1 GB.
+
+**Steam** (`server/src/steam.rs`) uses OpenID 2.0. The answer comes back through the visitor's browser, so the server checks every part of it and then asks Steam to confirm it. It only counts once, within 10 minutes, in the browser that started. To try it without Steam, `NADEBOOK_STEAM_TEST` points to a stand-in on `http://127.0.0.1`, as in `test/steam.test.mjs`.
 
 ## The Windows app
 

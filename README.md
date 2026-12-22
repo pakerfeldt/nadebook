@@ -72,7 +72,7 @@ docker run -d --name nadebook -p 8080:8080 -v nadebook-data:/data \
 docker logs nadebook
 ```
 
-The log shows your sign-up link. Open it and choose a password. Add everyone else on the site's **Users** page.
+The log shows your sign-up link. Open it and choose a password. Invite everyone else on the site's **Users** page.
 
 Prefer Docker Compose? Start from [docker-compose.example.yml](docker-compose.example.yml). Use HTTPS (a reverse proxy or a Cloudflare tunnel) if the site can be reached from the internet.
 

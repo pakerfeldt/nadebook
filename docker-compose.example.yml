@@ -16,6 +16,7 @@ services:
       NADEBOOK_ADMIN: ""                # your name: becomes the first admin, sign-up link in the log
       NADEBOOK_PROXY: ""                # behind Cloudflare: cloudflare. Behind another reverse proxy: forwarded.
                                         # Without it, all visitors through the proxy share one sign-in limit.
+      # NADEBOOK_STEAM: invited         # let invited people sign in through Steam (needs NADEBOOK_URL)
       # NADEBOOK_APP: "off"             # don't offer the capture program (own: see docs/settings.md)
     volumes:
       - ./nadebook-data:/data           # lineups, trash and users

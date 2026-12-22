@@ -3,7 +3,7 @@ import './style.css';
 import { api, canChange, canDelete, canReview, loadMe, me } from './auth';
 import { isLower, lineups, loadLineups, mapById, maps, NADE_LABEL, refreshLineups, signInRequired, siteTitle, THROW_KINDS, toRadar, type Lineup, type MapInfo, type NadeType, type Side } from './data';
 import { renderGuide, updateGuideBanner } from './guide';
-import { renderAccount, renderReview, renderSignin, renderSignup, renderUsers } from './pages';
+import { renderAccount, renderReview, renderSignin, renderSignup, renderUsers, renderWelcome } from './pages';
 import { renderAbout } from './about';
 import { renderSettings } from './settings';
 import { accountHtml, bindCopy, brandHtml, confirmModal, esc, showError } from './ui';
@@ -25,7 +25,7 @@ let editingId: string | null = null;
 
 
 // ---------- routing ----------
-type Page = 'signin' | 'signup' | 'account' | 'users' | 'review' | 'guide' | 'settings' | 'about';
+type Page = 'signin' | 'signup' | 'welcome' | 'account' | 'users' | 'review' | 'guide' | 'settings' | 'about';
 /** Grenade-type filters. Molotov covers incendiaries too: the same lineup, thrown by the other side. */
 type TypeFilter = 'smoke' | 'flash' | 'he' | 'molotov' | 'decoy';
 const TYPE_FILTERS: TypeFilter[] = ['smoke', 'flash', 'he', 'molotov', 'decoy'];
@@ -37,7 +37,7 @@ interface Filter { side: Side | null; type: TypeFilter | null }
 const matches = (l: Lineup, f: Filter) => (!f.side || l.side === f.side) && (!f.type || typeKey(l.type) === f.type);
 
 type Route = { view: 'home' } | { view: 'map'; map: MapInfo; filter: Filter; lineup?: Lineup } | { view: Page; arg?: string };
-const PAGES: Page[] = ['signin', 'signup', 'account', 'users', 'review', 'guide', 'settings', 'about'];
+const PAGES: Page[] = ['signin', 'signup', 'welcome', 'account', 'users', 'review', 'guide', 'settings', 'about'];
 
 /** "21 Dec 2026": the day a lineup was recorded, spelled out so it can't be misread. */
 function recordedDate(iso: string): string {
@@ -516,13 +516,14 @@ function renderRoute() {
   if (editingId && !(route.view === 'map' && route.lineup?.id === editingId)) editingId = null;
   if (route.view === 'home' || route.view === 'map') lastPage = location.hash || '#/';
   // A protected server shows nothing but the sign-in page (and sign-up links) until you sign in.
-  if (signInRequired && !me && route.view !== 'signup') return renderSignin(lastPage, true);
+  if (signInRequired && !me && route.view !== 'signup') return renderSignin(lastPage, true, route.view === 'signin' ? route.arg : undefined);
   switch (route.view) {
     case 'home': return renderHome();
     case 'map': return renderMap(route.map, route.filter, route.lineup);
-    case 'signin': return me ? void (location.hash = lastPage) : renderSignin(lastPage);
+    case 'signin': return me ? void (location.hash = lastPage) : renderSignin(lastPage, false, route.arg);
     case 'signup': return void renderSignup(route.arg ?? '');
-    case 'account': return void renderAccount();
+    case 'welcome': return void renderWelcome();
+    case 'account': return void renderAccount(route.arg);
     case 'users': return void renderUsers();
     case 'review': return renderReview();
     case 'guide': return renderGuide();

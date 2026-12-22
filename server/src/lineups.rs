@@ -112,14 +112,33 @@ pub fn unreviewed(user: &User) -> (usize, u64) {
     (count, bytes)
 }
 
-/// Marks the lineups by this name as someone else's, for a new user who gets the name of a removed one.
-pub fn disown(name: &str) -> Result<(), Fail> {
+/// Lineups from before users had ids: says whose they are, once. ("": nobody's who is still here.)
+pub fn migrate() -> Result<(), Fail> {
+    let s = users::load()?;
+    let trashed = list(&PATHS.trash).into_iter().map(|n| PATHS.trash.join(n));
+    for dir in folders().into_iter().chain(trashed) {
+        let file = dir.join("lineup.json");
+        let Ok(mut l) = js::read_object(&file) else { continue };
+        if l.contains_key("authorId") {
+            continue;
+        }
+        let gone = js::truthy(l.get("authorGone")); // someone else has that name now
+        let author = s.users.iter().find(|u| !gone && l.get("author").is_some_and(|a| *a == u.name));
+        l.insert("authorId".into(), json!(author.map_or("", |u| &u.id)));
+        l.shift_remove("authorGone");
+        save(&file, l)?;
+    }
+    Ok(())
+}
+
+/// For a removed user: their lineups keep the name they had last.
+pub fn keep_name(user: &User) -> Result<(), Fail> {
     let _one_at_a_time = lock(&CHANGING);
     for dir in folders() {
         let file = dir.join("lineup.json");
         let Ok(mut l) = js::read_object(&file) else { continue };
-        if l.get("author").is_some_and(|a| a == name) {
-            l.insert("authorGone".into(), json!(true));
+        if wrote(user, &l) && l.get("author").is_none_or(|a| *a != user.name) {
+            l.insert("author".into(), json!(user.name));
             save(&file, l)?;
         }
     }
@@ -167,8 +186,9 @@ fn version(l: &Map<String, Value>, files: &(Map<String, Value>, Option<Value>)) 
     sha256(&json!([l, files.0, files.1]).to_string())[..16].to_string()
 }
 
-fn all(user: Option<&User>) -> Vec<Value> {
+fn all(user: Option<&User>) -> Result<Vec<Value>, Fail> {
     let mut out = vec![];
+    let users = users::load()?;
     for map in list(&PATHS.lineups).iter().filter(|m| js::safe(m)) {
         for id in list(&PATHS.lineups.join(map)).iter().filter(|i| js::safe(i)) {
             let dir = dir(map, id);
@@ -181,11 +201,20 @@ fn all(user: Option<&User>) -> Vec<Value> {
                 l.insert("version".into(), json!(version(&l, &files)));
             }
             // Names are for people who have one here themselves.
-            if user.is_none() {
-                for k in ["author", "authorGone", "approvedBy", "approvedAt"] {
+            match user {
+                None => for k in ["author", "approvedBy", "approvedAt"] {
                     l.shift_remove(k);
+                },
+                Some(me) => {
+                    if wrote(me, &l) {
+                        l.insert("mine".into(), json!(true));
+                    }
+                    if let Some(u) = l.get("authorId").and_then(Value::as_str).and_then(|id| users.by_id(id)) {
+                        l.insert("author".into(), json!(u.name)); // as they are called now
+                    }
                 }
             }
+            l.shift_remove("authorId");
             let (images, clip) = files;
             if let Some(clip) = clip {
                 l.insert("clip".into(), clip);
@@ -196,7 +225,7 @@ fn all(user: Option<&User>) -> Vec<Value> {
             out.push(Value::Object(l));
         }
     }
-    out
+    Ok(out)
 }
 
 fn edit(req: &Req, l: &mut Map<String, Value>) -> Result<(), Fail> {
@@ -237,7 +266,7 @@ pub fn handle(req: &Req) -> Result<Option<Res>, Fail> {
         }
         let mut out = json!({ "rev": REV.load(Ordering::Relaxed), "name": server_name(), "access": config::access() });
         if p == "/api/lineups" {
-            out["lineups"] = Value::Array(all(user.as_ref()));
+            out["lineups"] = Value::Array(all(user.as_ref())?);
         }
         return Ok(Some(Res::json(200, out)));
     }

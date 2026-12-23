@@ -627,44 +627,71 @@ function Write-RestoreCfg {
   [IO.File]::WriteAllLines((Join-Path $script:cs2Cfg 'nade_capture_restore.cfg'), $lines)
 }
 
+# Whether what CS2 has now is (partly) the practice look. One sign is enough: a crosshair we don't recognise
+# says nothing when the keys are still ours.
+function Is-PracticeOn([hashtable]$v, [hashtable]$keys) {
+  if ($script:capOn) { return $true }
+  foreach ($k in $lookKeys) { if ($keys.ContainsKey($k) -and (Is-OurBind $keys[$k])) { return $true } }
+  Is-PracticeCross $v
+}
+
+function Look-Text([hashtable]$h) { @($lookVars | Where-Object { $h.ContainsKey($_) } | ForEach-Object { "$_ $($h[$_])" }) -join '; ' }
+
+# Saves the player's crosshair, HUD setting and keys: all of it, or nothing when the practice look is on already.
 function Save-UserLook {
   $f = User-Vcfg 'cs2_user_convars_0_slot0.vcfg'
   if (-not $f) { Say 'CS2 settings not found: your crosshair was not saved.'; return }
   $v = Read-Vcfg $f.FullName
-  # Already the practice look (nade_capture_on run twice): keep what was saved before.
-  if (-not (Is-PracticeCross $v) -or $script:look.values.Count -eq 0) {
+  $kf = User-Vcfg 'cs2_user_keys_0_slot0.vcfg'
+  $kv = if ($kf) { Read-Vcfg $kf.FullName } else { @{} }
+  if (Is-PracticeOn $v $kv) {
+    # Keys never saved before: ours can't be the player's, so CS2's standard.
+    foreach ($k in $lookKeys) {
+      if ($kf -and -not $script:look.binds.ContainsKey($k)) { $script:look.binds[$k] = if ($kv.ContainsKey($k) -and -not (Is-OurBind $kv[$k])) { $kv[$k] -replace '^<unbound>$', '' } else { $STANDARD_KEY } }
+    }
+    # Settings an older version didn't save, because its practice look didn't change them.
+    if ($script:look.values.Count) { foreach ($n in $lookVars) { if ($n -ne $hudVar -and -not $script:look.values.ContainsKey($n) -and $v.ContainsKey($n)) { $script:look.values[$n] = $v[$n] } } }
+    else { Say 'The practice crosshair was already on: yours could not be saved.' }
+  } else {
     $vals = @{}
     foreach ($n in $lookVars) { if ($n -ne $hudVar -and $v.ContainsKey($n)) { $vals[$n] = $v[$n] } }
     $mf = User-Vcfg 'cs2_machine_convars.vcfg'
     $hud = if ($mf) { (Read-Vcfg $mf.FullName)[$hudVar] } else { $null }
     $vals[$hudVar] = if ($hud) { $hud } else { $hudDefault }
-    # The last few it replaces are kept in look.json, so a crosshair saved by mistake can be undone.
-    $text = { param($h) (@($lookVars | Where-Object { $h.ContainsKey($_) } | ForEach-Object { "$_ $($h[$_])" }) -join '; ') }
-    $old = & $text $script:look.values
-    if ($old -and $old -ne (& $text $vals)) { $script:look.earlier = @(@($script:look.earlier | Where-Object { $_ -ne $old }) + $old | Select-Object -Last 5) }
+    # The last few it replaces are kept, for "Older" in the details.
+    $old = Look-Text $script:look.values
+    if ($old -and $old -ne (Look-Text $vals)) { $script:look.earlier = @(@($script:look.earlier | Where-Object { $_ -ne $old }) + $old | Select-Object -Last 5) }
     $script:look.values = $vals
-  } else {
-    # Settings an older version didn't save, because its practice look didn't change them.
-    foreach ($n in $lookVars) { if (-not $script:look.values.ContainsKey($n) -and $v.ContainsKey($n)) { $script:look.values[$n] = $v[$n] } }
-  }
-  $kf = User-Vcfg 'cs2_user_keys_0_slot0.vcfg'
-  if ($kf) {
-    $kv = Read-Vcfg $kf.FullName
-    foreach ($k in $lookKeys) {
-      $b = if ($kv.ContainsKey($k)) { $kv[$k] } else { $STANDARD_KEY }
-      if ($b -eq '<unbound>') { $b = '' }
-      # A key already bound to our commands: keep what was saved before (or CS2's standard).
-      if (Is-OurBind $b) { if (-not $script:look.binds.ContainsKey($k)) { $script:look.binds[$k] = $STANDARD_KEY } }
-      # Cleared by an older version of this program, not by the player.
-      elseif ($b -eq '' -and $script:look.oldKeys -and $script:look.binds[$k] -eq $STANDARD_KEY) { }
-      else { $script:look.binds[$k] = $b }
+    if ($kf) {
+      foreach ($k in $lookKeys) {
+        $b = if ($kv.ContainsKey($k)) { $kv[$k] } else { $STANDARD_KEY }
+        if ($b -eq '<unbound>') { $b = '' }
+        # Cleared by an older version of this program, not by the player.
+        if ($b -eq '' -and $script:look.oldKeys -and $script:look.binds[$k] -eq $STANDARD_KEY) { continue }
+        $script:look.binds[$k] = $b
+      }
+      $script:look.oldKeys = $false
     }
-    $script:look.oldKeys = $false
   }
   Write-RestoreCfg
   $script:look.on = $true
   Save-LookState
   Write-Status
+}
+
+# Takes the copy saved before this one as the player's own. Again: the one before that, and so on, round and round.
+function Use-OlderLook {
+  $all = @($script:look.earlier)
+  if (-not $all.Count) { return }
+  $vals = @{}
+  foreach ($p in $all[-1] -split '; ') { $n, $x = $p -split ' ', 2; if ($lookVars -contains $n) { $vals[$n] = $x } }
+  $now = Look-Text $script:look.values
+  $script:look.earlier = @(@($now) + @($all | Select-Object -SkipLast 1) | Where-Object { $_ })
+  $script:look.values = $vals
+  Write-RestoreCfg
+  Save-LookState
+  if (Get-Process cs2 -ErrorAction SilentlyContinue) { Say 'Type nade_capture_off in CS2 to use it.' }
+  else { Restore-VcfgAfterExit; Say 'Start CS2 to see it.' }
 }
 
 # Changes these settings in one of CS2's settings files. $STANDARD_KEY takes the line out.
@@ -1692,22 +1719,29 @@ $detServer.LinkColor = $COL.text
 $detServer.Add_LinkClicked({ if ($script:srv.url) { Start-Process $script:srv.url } })
 $detServerSet = New-Link $det 262 32 64 'Change' 'TopRight'
 $detServerSet.Add_LinkClicked({ Logout-Server '' })
-[void](Add-DetLabel 14 70 200 $fontSmall $COL.muted 'CS2 FOLDER')
-$detCs2 = Add-DetLabel 14 90 244 $fontUi $COL.text ''
-$detCs2Set = New-Link $det 262 90 64 'Change' 'TopRight'
+[void](Add-DetLabel 14 58 200 $fontSmall $COL.muted 'CS2 FOLDER')
+$detCs2 = Add-DetLabel 14 78 244 $fontUi $COL.text ''
+$detCs2Set = New-Link $det 262 78 64 'Change' 'TopRight'
 $detCs2Set.Add_LinkClicked({ [void](Ask-Cs2); Update-Ui })
-[void](Add-DetLabel 14 128 200 $fontSmall $COL.muted 'VERSIONS')
-[void](Add-DetLabel 14 148 312 $fontUi $COL.text $(if ($APP_VERSION) { "App v$APP_VERSION" } else { 'App' }))
-$detScripts = Add-DetLabel 14 170 312 $fontUi $COL.text ''
-[void](Add-DetLabel 14 208 200 $fontSmall $COL.muted 'APP UPDATES FROM')
-[void](Add-DetLabel 14 228 312 $fontUi $COL.text $(if ($APP_SOURCE) { $APP_SOURCE -replace '^https?://', '' } else { 'Nowhere' }))
+[void](Add-DetLabel 14 104 200 $fontSmall $COL.muted 'VERSIONS')
+[void](Add-DetLabel 14 124 312 $fontUi $COL.text $(if ($APP_VERSION) { "App v$APP_VERSION" } else { 'App' }))
+$detScripts = Add-DetLabel 14 144 312 $fontUi $COL.text ''
+[void](Add-DetLabel 14 170 200 $fontSmall $COL.muted 'APP UPDATES FROM')
+[void](Add-DetLabel 14 190 312 $fontUi $COL.text $(if ($APP_SOURCE) { $APP_SOURCE -replace '^https?://', '' } else { 'Nowhere' }))
+# What nade_capture_off puts back, in its colour.
+[void](Add-DetLabel 14 216 200 $fontSmall $COL.muted 'YOUR CROSSHAIR')
+$detCrossColor = Add-DetLabel 14 239 12 $fontUi $COL.text ''
+$detCrossColor.Height = 12
+$detCross = Add-DetLabel 32 236 226 $fontUi $COL.text ''
+$detCrossOlder = New-Link $det 262 236 64 'Older' 'TopRight'
+$detCrossOlder.Add_LinkClicked({ Use-OlderLook; Update-Ui })
 # Only when the server uses another program than this one.
-$detOther = Add-DetLabel 14 266 312 $fontUi $COL.warn ''
+$detOther = Add-DetLabel 14 268 312 $fontUi $COL.warn ''
 $detOther.Height = 66
-$detOtherGo = New-Link $det 14 336 100 'Open site' 'TopLeft'
+$detOtherGo = New-Link $det 14 340 100 'Open site' 'TopLeft'
 $detOtherGo.LinkColor = $COL.text
 $detOtherGo.Add_LinkClicked({ if ($script:srv.url) { Start-Process $script:srv.url } })
-$detOtherKeep = New-Link $det 122 336 140 'Keep this app' 'TopLeft'
+$detOtherKeep = New-Link $det 122 340 140 'Keep this app' 'TopLeft'
 $detOtherKeep.Add_LinkClicked({ $script:settings.keepApp = Keep-Key; Save-Settings; $script:details = $false; Update-Ui })
 $form.Controls.Add($det)
 
@@ -1784,6 +1818,12 @@ function Update-Ui {
     $detCs2.Text = if ($folder) { $folder } else { 'Not found' }
     $srvTip.SetToolTip($detCs2, [string]$script:cs2Root)
     $detCs2Set.Text = if ($folder) { 'Change' } else { 'Choose' }
+    $v = $script:look.values
+    $rgb = @('r', 'g', 'b' | ForEach-Object { $n = 0; if ([int]::TryParse([string]$v["cl_crosshaircolor_$_"], [ref]$n)) { [Math]::Max(0, [Math]::Min(255, $n)) } })
+    $detCrossColor.Visible = $rgb.Count -eq 3
+    if ($detCrossColor.Visible) { $detCrossColor.BackColor = [Drawing.Color]::FromArgb($rgb[0], $rgb[1], $rgb[2]) }
+    $detCross.Text = if ($v.Count) { "Gap $($v.cl_crosshair_gap), length $($v.cl_crosshair_length)$(if ($v.cl_crosshairdot -in '1', 'true') { ', dot' })" } else { 'Not saved yet' }
+    $detCrossOlder.Visible = @($script:look.earlier).Count -gt 0
     $other = [bool]$script:otherApp
     $detOther.Visible = $other; $detOtherGo.Visible = $other; $detOtherKeep.Visible = $other -and $script:settings.keepApp -ne (Keep-Key)
     $detOther.Text = 'This site uses a different version of the app. Only install it if you trust the people who run the site: it can do anything on your PC.'

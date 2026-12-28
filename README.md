@@ -39,6 +39,8 @@ A lineup book for Counter-Strike 2 that you host yourself. Record grenades in th
 
 Only F6 and the throw are required. After F5, F6 and F7, stand still for half a second while the picture is taken. Without F5 there is no video. After the grenade lands you have 20 seconds for F7, then the app is ready for the next lineup.
 
+To start from a spawn, click its number at the bottom of the app and paste in the CS2 console. The numbers go from left to right on the radar.
+
 Type `nade_capture_off` when you're done.
 
 Video needs Windows 10 version 1903 or newer. If your PC can't record, you still get the pictures.

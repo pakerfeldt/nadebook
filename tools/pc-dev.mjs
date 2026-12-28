@@ -62,7 +62,7 @@ if ((Test-Path $old) -and -not (Test-Path $new)) {
   Remove-Item "$new\\nades-watch.ps1", "$new\\nades-watch.vbs" -ErrorAction SilentlyContinue
 }`, 30000);
   await ssh(`New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\\Nadebook\\cfg" | Out-Null`);
-  await scp([path.join(cap, 'nadebook.ps1'), path.join(cap, 'recorder.cs'), path.join(cap, 'nadebook.vbs'), path.join(cap, 'nadebook.ico'), path.join(cap, 'app.json'), `${HOST}:${REMOTE}/`]);
+  await scp([path.join(cap, 'nadebook.ps1'), path.join(cap, 'recorder.cs'), path.join(cap, 'nadebook.vbs'), path.join(cap, 'nadebook.ico'), path.join(cap, 'app.json'), path.join(cap, 'spawns.json'), `${HOST}:${REMOTE}/`]);
   // The cfg files go next to the capture program, which installs them into CS2 itself
   // (it finds CS2 through Steam, or asks where it is).
   // manifest.json: a SHA-256 hash per file, so the program can tell an outdated install from

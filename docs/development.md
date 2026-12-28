@@ -27,6 +27,7 @@ Without Docker, data goes in `content/` and `data/`, unless `NADEBOOK_DATA` is s
 | `tools/capture/nadebook.ps1` | The Windows app. It lives in `%LOCALAPPDATA%\Nadebook`. |
 | `tools/capture/recorder.cs` | The app's video recorder. |
 | `tools/capture/cfg/` | The CS2 scripts it installs. |
+| `tools/capture/spawns.json` | The competitive spawns, made from CS2's files by `tools/import_spawns.py`. |
 | `tools/build-app.mjs` | Packs the app into the zip that people download. |
 | `public/maps/`, `src/maps.json` | Radars, covers and coordinates, made from CS2's files by `tools/import_maps.py`. |
 | `content/lineups/<map>/<id>/` | One lineup: `lineup.json` and its pictures and video (`/data/lineups` in Docker). |
@@ -69,6 +70,8 @@ When a contributor changes an approved lineup from the game, it goes back to rev
 **Reading CS2.** The scripts bind keys to `getpos` and made-up commands such as `csn_aim`. With `-condebug`, CS2 writes `Unknown command: csn_aim` to `console.log`, and that line is the marker. `echo` isn't logged, and CS2's own screenshot commands do nothing, so the app takes the screenshots. It sends them as PNG, because JPEG takes the colour out of thin lines; only those over 7 MB go as JPEG. `log on` and `sv_logecho 1` add lines such as `threw smokegrenade [x y z]`.
 
 **Throw style.** The `sv_throw_...` line has the grenade's position and speed as it leaves the hand. `Get-ThrowStyle` works out the style and mouse button from it.
+
+**Spawns.** The buttons copy a `setpos_exact` command for the player to paste. The app never sends anything to CS2.
 
 **Installing the scripts.** The app finds CS2 through Steam or the running game, or asks. It copies `tools/capture/cfg/*.cfg` and adds `exec nade_capture` to `autoexec.cfg`, only when the player clicks. It compares the files with `manifest.json` (what it ships) and `installed.json` (what it last wrote): an older file shows **Update**, and one the player changed shows **Re-install**, which keeps their version as `<name>.<date>.bak`.
 

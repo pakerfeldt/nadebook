@@ -72,7 +72,7 @@ export async function buildApp() {
   const entries = [
     { name: dir + 'Install Nadebook.cmd', data: Buffer.from(INSTALL_CMD) },
     { name: dir + 'README.txt', data: Buffer.from(README(version)) },
-    ...await Promise.all(['install.ps1', 'nadebook.ps1', 'recorder.cs', 'nadebook.vbs', 'nadebook.ico'].map(async (f) => ({ name: dir + f, data: await readFile(path.join(CAP, f)) }))),
+    ...await Promise.all(['install.ps1', 'nadebook.ps1', 'recorder.cs', 'nadebook.vbs', 'nadebook.ico', 'spawns.json'].map(async (f) => ({ name: dir + f, data: await readFile(path.join(CAP, f)) }))),
     { name: dir + 'app.json', data: Buffer.from(JSON.stringify({ version, updates }, null, 2) + '\n') },
     ...Object.entries(cfg.data).map(([n, data]) => ({ name: `${dir}cfg/${n}`, data })),
     { name: dir + 'cfg/manifest.json', data: Buffer.from(cfg.manifest) },

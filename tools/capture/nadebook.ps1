@@ -738,9 +738,15 @@ function Read-MyId {
 $reTime = '^(?:\d\d/\d\d \d\d:\d\d:\d\d )?'
 $reMark = $reTime + "(?:Annotation: Error loading file\s*: Missing file '')?Unknown command: "    # CS2 forgets the line break after that one
 $rePlayer = $reTime + '(?:\[Server\] )?L \d\d/\d\d/\d{4} - \d\d:\d\d:\d\d(?:\.\d+)?: "[^"]*<\d+><\[U:1:(\d+)\]><(CT|TERRORIST)>" '
+$reTeam = $reTime + '(?:\[Server\] )?L \d\d/\d\d/\d{4} - \d\d:\d\d:\d\d(?:\.\d+)?: "[^"]*<\d+><\[U:1:(\d+)\]>" switched from team <\w+> to <(CT|TERRORIST)>'
 $reMap = $reTime + '(?:\[Client\] Map: "([^"<]+)"|Loading map "([^"]+)")'
 function Is-OtherPlayer([string]$line) {
   $script:myId -and $line -match $rePlayer -and [long]$Matches[1] -ne $script:myId
+}
+
+# The side the player just switched to, or $null when the line says something else.
+function New-Side([string]$line) {
+  if ($line -match $reTeam -and (-not $script:myId -or [long]$Matches[1] -eq $script:myId)) { if ($Matches[2] -eq 'CT') { 'CT' } else { 'T' } }
 }
 
 # --- recording ----------------------------------------------------------------------------
@@ -1077,6 +1083,8 @@ function On-Line([string]$line) {
     Say "Type exec $f once in CS2 first."
     return
   }
+  $s = New-Side $line
+  if ($s) { if ($state.side -ne $s) { $state.side = $s; Write-Status }; return }
   if (Is-OtherPlayer $line) { return }
   # Server log lines from a human player (bots have <BOT>):
   if ($line -match ($rePlayer + 'sv_throw_(\w+) ([-+\w. ]+)$')) {
@@ -1526,7 +1534,7 @@ $form.Text = 'Nadebook'
 $form.FormBorderStyle = 'FixedSingle'; $form.MaximizeBox = $false
 $form.TopMost = $true
 $form.BackColor = $COL.bg; $form.ForeColor = $COL.text; $form.Font = $fontUi
-$form.ClientSize = New-Object Drawing.Size(340, 466)
+$form.ClientSize = New-Object Drawing.Size(340, 542)
 $form.StartPosition = 'Manual'
 
 function New-Label([int]$y, [int]$h, $font, $color) {
@@ -1745,9 +1753,55 @@ $detOtherKeep = New-Link $det 122 340 140 'Keep this app' 'TopLeft'
 $detOtherKeep.Add_LinkClicked({ $script:settings.keepApp = Keep-Key; Save-Settings; $script:details = $false; Update-Ui })
 $form.Controls.Add($det)
 
+# Spawns of the map and side being played. A button only copies the console command that goes there:
+# the player pastes it, the app sends nothing to CS2. The points come from the map files
+# (tools/import_spawns.py), as the feet, so with setpos_exact.
+$script:spawns = try { Get-Content (Join-Path $PSScriptRoot 'spawns.json') -Raw -ErrorAction Stop | ConvertFrom-Json } catch { $null }
+$script:spawnKey = ''; $script:spawnAt = -1
+$spawnBox = New-Object Windows.Forms.Panel
+$spawnBox.Location = New-Object Drawing.Point(14, 428); $spawnBox.Size = New-Object Drawing.Size(312, 74); $spawnBox.Visible = $false
+$spawnCap = New-Object Windows.Forms.Label
+$spawnCap.Location = New-Object Drawing.Point(0, 0); $spawnCap.Size = New-Object Drawing.Size(312, 18); $spawnCap.Font = $fontSmall; $spawnCap.ForeColor = $COL.muted
+$spawnBox.Controls.Add($spawnCap)
+$spawnBtns = @(for ($i = 0; $i -lt 16; $i++) {
+  $b = New-Object Windows.Forms.Button
+  $b.Location = New-Object Drawing.Point((($i % 8) * 39), (19 + [Math]::Floor($i / 8) * 28)); $b.Size = New-Object Drawing.Size(36, 25)
+  $b.Text = "$($i + 1)"; $b.Tag = $i; $b.Font = $fontSmall; $b.FlatStyle = 'Flat'; $b.FlatAppearance.BorderSize = 0; $b.TabStop = $false
+  $b.Add_Click({ Copy-Spawn $this.Tag })
+  $spawnBox.Controls.Add($b); $b
+})
+$form.Controls.Add($spawnBox)
+
+function Get-Spawns {
+  if ($script:spawns -and $state.map -and $state.side) { $m = $script:spawns.($state.map); if ($m) { return $m.($state.side) } }
+}
+function Spawn-Command($p) { [string]::Format($inv, 'setpos_exact {0} {1} {2};setang_exact 0 {3} 0', $p[0], $p[1], $p[2], $p[3]) }
+function Copy-Spawn([int]$i) {
+  $all = @(Get-Spawns)
+  if ($i -ge $all.Count) { return }
+  # Tries a few times: another program can be holding the clipboard.
+  try { [Windows.Forms.Clipboard]::SetDataObject((Spawn-Command $all[$i]), $true, 5, 50); $script:spawnAt = $i }
+  catch { $script:spawnAt = -1; Say 'Could not copy. Try again.' }
+  Update-Spawns
+}
+function Update-Spawns {
+  $key = "$($state.map) $($state.side)"
+  if ($script:spawnKey -ne $key) { $script:spawnKey = $key; $script:spawnAt = -1 }
+  $n = @(Get-Spawns).Count
+  $spawnBox.Visible = $n -and $script:capOn -and -not $setup.Visible -and -not $script:details
+  if (-not $n) { return }
+  $spawnCap.Text = if ($script:spawnAt -ge 0) { "$($state.side) SPAWN $($script:spawnAt + 1) COPIED, PASTE IN CONSOLE" } else { "COPY $($state.side) SPAWN" }
+  foreach ($b in $spawnBtns) {
+    $b.Visible = $b.Tag -lt $n
+    $on = $b.Tag -eq $script:spawnAt
+    $b.BackColor = if ($on) { $COL.green } else { $COL.bg2 }
+    $b.ForeColor = if ($on) { $COL.bg } else { $COL.text }
+  }
+}
+
 # The bottom line: the version, or the one thing that needs the player, with its button.
 $bar = New-Object Windows.Forms.Panel
-$bar.Location = New-Object Drawing.Point(8, 428); $bar.Size = New-Object Drawing.Size(324, 32)
+$bar.Location = New-Object Drawing.Point(8, 504); $bar.Size = New-Object Drawing.Size(324, 32)
 $barText = New-Object Windows.Forms.Label
 $barText.Location = New-Object Drawing.Point(6, 6); $barText.Size = New-Object Drawing.Size(166, 20); $barText.Font = $fontSmall; $barText.TextAlign = 'MiddleLeft'; $barText.AutoEllipsis = $true
 $barBtn = New-Object Windows.Forms.Button
@@ -1867,6 +1921,7 @@ function Update-Ui {
   $ui.msg.Text = if ($left) { "$($state.message) Starts over in $left s." } else { $state.message }
   $idle.Visible = (-not $script:capOn) -and -not $setup.Visible -and -not $script:details
   $det.Visible = $script:details
+  Update-Spawns
   if ($script:details) { $det.BringToFront() }
   # Only for the lineup in the window: gone when its time is up, also when the upload is done later.
   $upOpen.Visible = $script:lastUp -and $c -and $script:lastUp.appId -eq $c.id -and $script:capOn -and -not $setup.Visible
@@ -1993,6 +2048,7 @@ if (Test-Path $logFile) {
     if ($l -match ($reMark + 'csn_look_on!?\s*$')) { $script:capOn = $true }
     elseif ($l -match ($reMark + 'csn_look_off!?\s*$')) { $script:capOn = $false }
     if ($l -match $reMap) { $state.map = if ($Matches[1]) { $Matches[1] } else { $Matches[2] } }
+    elseif ($s = New-Side $l) { $state.side = $s }
     elseif (-not (Is-OtherPlayer $l) -and $l -match $rePlayer) { $state.side = if ($Matches[2] -eq 'CT') { 'CT' } else { 'T' } }
   }
   $sr.Close()
@@ -2041,7 +2097,7 @@ $loading.Dock = 'Fill'; $loading.BackColor = $COL.bg; $loading.ForeColor = $COL.
 $loading.Font = $fontUi; $loading.TextAlign = 'MiddleCenter'; $loading.Text = 'Loading...'
 $form.Controls.Add($loading); $loading.BringToFront()
 
-foreach ($b in @($idleBtn, $setupGo, $setupCancel, $barBtn, $upOpen, $upDel)) { $b.Cursor = [Windows.Forms.Cursors]::Hand }
+foreach ($b in @($idleBtn, $setupGo, $setupCancel, $barBtn, $upOpen, $upDel) + $spawnBtns) { $b.Cursor = [Windows.Forms.Cursors]::Hand }
 
 $timer = New-Object Windows.Forms.Timer
 $timer.Interval = 80

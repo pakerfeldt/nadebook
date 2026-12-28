@@ -16,7 +16,7 @@ try {
     Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -like '*-File*nadebook.ps1*' } |
     ForEach-Object { Invoke-CimMethod -InputObject $_ -MethodName Terminate | Out-Null }
   New-Item -ItemType Directory -Force (Join-Path $dest 'cfg') | Out-Null
-  foreach ($f in 'nadebook.ps1', 'recorder.cs', 'nadebook.vbs', 'nadebook.ico', 'app.json') { Copy-Item (Join-Path $src $f) $dest -Force }
+  foreach ($f in 'nadebook.ps1', 'recorder.cs', 'nadebook.vbs', 'nadebook.ico', 'app.json', 'spawns.json') { Copy-Item (Join-Path $src $f) $dest -Force }
   Remove-Item (Join-Path $dest 'cfg\*') -Force -ErrorAction SilentlyContinue
   Copy-Item (Join-Path $src 'cfg\*') (Join-Path $dest 'cfg') -Force
   Get-ChildItem $dest -File -Recurse -Include *.ps1, *.cs, *.vbs, *.ico, *.json, *.cfg | Unblock-File -ErrorAction SilentlyContinue

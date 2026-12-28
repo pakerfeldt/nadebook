@@ -121,6 +121,11 @@ code { font-family: ui-monospace, 'JetBrains Mono', Consolas, monospace; font-si
 /* Nuke's images have a thin frame along the edge. */
 .radar image { clip-path: inset(0.2%); }
 
+/* Spawns: in the background, greyed towards the side's colour. */
+.spawn { fill: color-mix(in srgb, var(--spawn) 45%, #7d848f); stroke: #111; stroke-width: 1; opacity: 0.5; }
+.spawn.side-t { --spawn: var(--t); }
+.spawn.side-ct { --spawn: var(--ct); }
+
 .lineup { cursor: pointer; }
 .lineup { transition: opacity 0.15s ease; }
 .lineup .path { stroke: #fff; stroke-width: 1.5; stroke-linecap: round; opacity: 0.35; }

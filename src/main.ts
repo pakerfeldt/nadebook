@@ -1,7 +1,7 @@
 import { aimBoxHtml, clipIsOpen } from './clip';
 import './style.css';
 import { api, canChange, canDelete, canReview, loadMe, me } from './auth';
-import { executes, isLower, lineups, loadLineups, mapById, maps, NADE_LABEL, refreshLineups, signInRequired, siteTitle, THROW_KINDS, toRadar, type Execute, type Lineup, type MapInfo, type NadeType, type Side } from './data';
+import { executes, isLower, lineups, loadLineups, mapById, maps, NADE_LABEL, refreshLineups, signInRequired, siteTitle, THROW_KINDS, spawnsOn, toRadar, type Execute, type Lineup, type MapInfo, type NadeType, type Side } from './data';
 import { renderGuide, updateGuideBanner } from './guide';
 import { renderAccount, renderReview, renderSignin, renderSignup, renderUsers, renderWelcome } from './pages';
 import { renderAbout } from './about';
@@ -147,6 +147,7 @@ function renderMap(route: MapRoute) {
           <svg viewBox="${vx} ${vy} ${vw} ${vh}">
             ${SVG_DEFS}
             <image href="${radarSrc}" x="0" y="0" width="${map.radarSize}" height="${map.radarSize}" />
+            ${spawnsSvg(map)}
             ${drawn.map((l) => markerSvg(map, l, linkTo(l), l.id === selected?.id || mine.has(l.id), inSteps.has(l.id))).join('')}
             ${stepNumbersSvg(map, drawn, steps, mine)}
           </svg>
@@ -163,6 +164,16 @@ function renderMap(route: MapRoute) {
     <div class="lightbox" hidden><div class="large-picture"><img alt="" /><div class="aim-zoom" hidden></div></div></div>`;
 
   bindMap(map, f, route);
+}
+
+/** Every spawn of both sides, dim and under the lineups: a throw from a spawn lights its dot up. On both levels, like throw spots. */
+function spawnsSvg(map: MapInfo) {
+  const all = spawnsOn(map.id);
+  if (!all) return '';
+  return (['T', 'CT'] as Side[]).map((s) => all[s].map(([x, y], i) => {
+    const [cx, cy] = toRadar(map, { x, y });
+    return `<circle class="spawn side-${s.toLowerCase()}" cx="${cx}" cy="${cy}" r="5"><title>${s} spawn ${i + 1}</title></circle>`;
+  }).join('')).join('');
 }
 
 /** The numbers of an execute's nades, where they land. */

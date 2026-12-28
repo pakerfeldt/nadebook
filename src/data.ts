@@ -1,4 +1,5 @@
 import mapsJson from './maps.json';
+import spawnsJson from '../tools/capture/spawns.json';
 
 export type Side = 'T' | 'CT';
 export type NadeType = 'smoke' | 'flash' | 'molotov' | 'incendiary' | 'he' | 'decoy';
@@ -95,6 +96,9 @@ export const MAX_PLAYERS = 5;
 
 export const maps = mapsJson as unknown as MapInfo[];
 export const mapById = (id: string) => maps.find((m) => m.id === id);
+
+/** Where a competitive match can start you, [x, y, z, yaw]: the same list, in the same order, as the app's buttons. */
+export const spawnsOn = (map: string) => (spawnsJson as unknown as Record<string, Record<Side, number[][]> | undefined>)[`de_${map}`];
 
 // Lineups come from the server at runtime (GET /api/lineups), so new ones show up without a
 // rebuild. `lineups` is replaced in place; importers always see the current list.

@@ -16,7 +16,7 @@ COPY index.html tsconfig.json vite.config.ts ./
 COPY public ./public
 COPY src ./src
 COPY tools/build-app.mjs ./tools/
-COPY tools/capture/app.json tools/capture/install.ps1 tools/capture/nadebook.ps1 tools/capture/recorder.cs tools/capture/nadebook.vbs tools/capture/nadebook.ico ./tools/capture/
+COPY tools/capture/app.json tools/capture/install.ps1 tools/capture/nadebook.ps1 tools/capture/recorder.cs tools/capture/nadebook.vbs tools/capture/nadebook.ico tools/capture/spawns.json ./tools/capture/
 COPY tools/capture/cfg ./tools/capture/cfg
 ARG NADEBOOK_APP_SOURCE=
 RUN npm run build && mkdir /data
